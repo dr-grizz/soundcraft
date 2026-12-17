@@ -72,3 +72,51 @@ fn legacy_bank_and_score_resolve_the_same_alias_and_reject_unvoiced_audio() {
     assert!(render(&notes, bank, RATE, 0, |_| Ok(tone())).is_ok());
     assert!(render(&notes, bank, RATE, 0, |_| Ok(vec![0.0; 20000])).is_err());
 }
+
+#[test]
+fn english_split_keeps_clusters_and_moves_the_release_to_the_last_held_note() {
+    let words = super::pronounce("Hello, world +! [S T R EY1 N JH]").unwrap();
+    assert_eq!(words.iter().map(|p| p.phones()).collect::<Vec<_>>(), ["HH AH", "L OW", "W ER", "ER L D", "S T R EY N JH"]);
+    assert!(words[3].held);
+    assert_eq!(super::pronounce("don't").unwrap()[0].phones(), "D OW N T");
+    let curly = super::pronounce("Don’t").unwrap();
+    assert_eq!(curly[0].phones(), super::pronounce("don't").unwrap()[0].phones());
+    assert_eq!(curly[0].word, "Don't");
+    for bad in ["+ one", "[ZZZ]", "[SH]", "[AH", "nonsenseqzx"] {
+        assert!(super::pronounce(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn closing_consonants_are_spliced_even_when_they_are_unpitched() {
+    let parts = super::pronounce("ice").unwrap();
+    let bank = b"v.wav=ay,0,0,0,0,0\ns.wav=ay s,0,0,0,0,0";
+    let mut sounds = super::resolve_english(bank, &parts, &[]).unwrap();
+    let sound = sounds.remove(0).unwrap();
+    assert_eq!(sound.samples(), ["ay", "ay s"]);
+    assert!(!sound.approximate);
+    let mut n = Note::new(sound.alias.clone(), 60, 0, 24000);
+    n.articulation = Some(sound);
+    let take = render(&[n], bank, RATE, 0, |file| Ok(if file == "v.wav" { tone() } else { vec![0.38; 3600] })).unwrap();
+    assert_eq!(take.samples.len(), 24000);
+    assert!(take.samples[22000..23000].iter().all(|s| *s > 0.35));
+    let cv = super::resolve_english(b"one.wav=a,0,0,0,0,0\none.wav=i,0,0,0,0,0\none.wav=s,0,0,0,0,0", &parts, &[]).unwrap();
+    let approx = cv[0].as_ref().unwrap();
+    assert!(approx.approximate);
+    assert_eq!(approx.samples(), ["a", "i", "s"]);
+}
+
+#[test]
+fn glide_bends_only_joined_notes_without_moving_the_beat_or_rests() {
+    let mut notes = [Note::new("a".into(), 57, 0, 24000), Note::new("a".into(), 64, 24000, 48000)];
+    let synth = |notes: &[Note], ms| super::render_with_transition(notes, b"one.wav=a,0,0,0,0,0", RATE, 0, ms, |_| Ok(tone())).unwrap().samples;
+    let straight = synth(&notes, 0);
+    let sung = synth(&notes, 150);
+    assert_eq!(sung.len(), straight.len());
+    assert!(sung[..16000] == straight[..16000], "glide changed the steady part of the note");
+    let pitch = |x: &[f32]| yin(&x[22300..23800], RATE as f32, 80., 600., 0.2).unwrap();
+    assert!(pitch(&sung) > pitch(&straight) + 10.);
+    assert!(sung[23900..24100].iter().any(|v| v.abs() > 0.18));
+    notes[1].start += 4800;
+    assert_eq!(synth(&notes, 150), synth(&notes, 0));
+}

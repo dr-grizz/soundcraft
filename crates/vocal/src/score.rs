@@ -12,6 +12,7 @@ pub struct Note {
     pub start: usize,
     pub end: usize,
     pub gain: f64,
+    pub articulation: Option<crate::Articulation>,
     pub(crate) vibrato: VibratoParam,
     pub(crate) lead: Option<f64>,
     pub(crate) overlap: Option<f64>,
@@ -19,7 +20,16 @@ pub struct Note {
 
 impl Note {
     pub fn new(alias: String, pitch: u8, start: usize, end: usize) -> Self {
-        Self { alias, pitch, start, end, gain: 1.0, vibrato: VibratoParam::default(), lead: None, overlap: None }
+        Self { alias, pitch, start, end, gain: 1.0, articulation: None, vibrato: VibratoParam::default(), lead: None, overlap: None }
+    }
+
+    /// Ease into vibrato after the vowel settles. A short passing note stays straight.
+    pub fn set_singing_vibrato(&mut self, rate: u32, depth: u32) {
+        let ms = self.end.saturating_sub(self.start) as f64 * 1000.0 / f64::from(rate.max(1));
+        self.vibrato.length_pct = if ms > 320.0 { (100.0 * (1.0 - 210.0 / ms)).min(72.0) } else { 0.0 };
+        self.vibrato.fade_in_pct = 40.0;
+        self.vibrato.fade_out_pct = 22.0;
+        self.vibrato.depth_cents = f64::from(depth.min(60)) * ((ms - 320.0) / 240.0).clamp(0.0, 1.0);
     }
 
     pub(crate) fn hz(&self, ms: f64, duration: f64) -> f64 {

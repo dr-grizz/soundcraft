@@ -199,7 +199,7 @@ fn finish(app: &mut SoundApp) {
                 Prepared::Vocal(vocal) => app.engine.offer_vocal(vocal),
             }
             let linking = linking(&job.params);
-            if file_access::confine(job.roots.as_ref(), || run_now(app, job.command, job.params)) {
+            if file_access::confine(job.roots.as_ref(), || run_now(app, job.command, job.params)) && job.command != "vocal.render" {
                 app.ui.status = if linking {
                     crate::localized_format!("Linked {name}", name = name)
                 } else {
@@ -221,7 +221,17 @@ fn linking(params: &Value) -> bool {
 /// Run the placement command on this thread and show any failure in the status line.
 fn run_now(app: &mut SoundApp, command: &str, params: Value) -> bool {
     match app.run(command, params) {
-        Ok(_) => true,
+        Ok(v) => {
+            if command == "vocal.render" {
+                let count = v["approximated"].as_u64().unwrap_or(0);
+                app.ui.status = if count == 0 {
+                    crate::localization::text("Rendered vocal").into()
+                } else {
+                    crate::localized_format!("Rendered vocal · {} approximated syllables", count)
+                };
+            }
+            true
+        }
         Err(e) => {
             app.ui.status = e;
             false

@@ -15,5 +15,8 @@ andromeda-wavtool = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d
 kamafeu-model = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d8d11b023ef26bcf22db0e7489bd5716193500" }
 kamafeu-formats = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d8d11b023ef26bcf22db0e7489bd5716193500" }
 
+[build-dependencies]
+flate2 = "1"
+
 [lints]
 workspace = true

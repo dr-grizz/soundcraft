@@ -24,6 +24,9 @@ are bundled.
 | Component | Source | License |
 |---|---|---|
 | UST reader, score model, Andromeda envelopes and Galapagos dependency | [Kamafeu Contributors, 4.0.0 workspace](https://github.com/studiopomar/kamafeu/tree/b2d8d11b023ef26bcf22db0e7489bd5716193500), unmodified Rust library dependencies | MIT |
+| `crates/vocal/data/cmudict.dict.gz` | [CMU Pronouncing Dictionary, Carnegie Mellon University, 74790861](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690), original data compressed with gzip, indexed at build time | BSD-2-Clause, see `crates/vocal/data/LICENSE` |
+| Dictionary decompression during build | [flate2 1.1.10, Alex Crichton and contributors](https://crates.io/crates/flate2/1.1.10) | MIT |
+| English test phrases, synthetic tones, note sequences and lyric dialog inputs | Original test cases written by SoundCraft contributors in `crates/vocal/src/tests.rs`, `crates/engine/src/cmd/vocal/tests.rs` and `crates/ui-egui/tests/it/focused_dialog_buttons.rs` | MIT OR Apache-2.0 |
 | Shift-JIS text decoding | [encoding_rs 0.8.44](https://crates.io/crates/encoding_rs/0.8.44) | MIT and BSD-3-Clause |
 | Score library dependencies | [yaml_serde 0.10.7](https://crates.io/crates/yaml_serde/0.10.7), [libyaml-rs 0.3.0](https://crates.io/crates/libyaml-rs/0.3.0), [midly 0.5.3](https://crates.io/crates/midly/0.5.3), [ryu 1.0.23](https://crates.io/crates/ryu/1.0.23) | MIT, MIT, Unlicense, BSL-1.0 respectively |
 | Test scores, timing entries and tones | Written and synthesized in `crates/vocal/src/tests.rs`, `crates/engine/src/cmd/vocal/tests.rs` and `crates/ui-egui/src/import.rs` by the SoundCraft contributors | MIT OR Apache-2.0 |

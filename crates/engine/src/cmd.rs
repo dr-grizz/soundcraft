@@ -44,7 +44,7 @@ mod vst3;
 mod zoom_toggle;
 
 pub use mix::{send_level_target, send_slot_target};
-pub use vocal::{PreparedVocal, VocalRequest, vocal_request};
+pub use vocal::{DEFAULT_GLIDE_MS, PreparedVocal, Syllable, VocalRequest, pronounce, saved_lyrics, vocal_notes, vocal_request};
 
 #[cfg(test)]
 mod panic_probe {

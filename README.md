@@ -181,8 +181,9 @@ field you click. A new row starts with its count focused and selected; Enter cre
 
 ### Vocal rendering in this fork
 
-Select a MIDI clip and choose **File → Import → Render Vocal**. Pick a voicebank's
-`oto.ini` and enter the syllables to sing. You can also start from a UST score.
+Open **Lyrics…** in the MIDI editor to set English words to notes. Check their
+pronunciation against a voicebank, adjust glide and vibrato, then render a take.
+**File → Import → Render Vocal** also accepts exact sample aliases and UST scores.
 See [Rendering a vocal](docs/vocal-rendering.md) for examples and limits.
 
 ### MIDI keyboards

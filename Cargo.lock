@@ -6912,6 +6912,7 @@ version = "0.21.0"
 dependencies = [
  "andromeda-wavtool",
  "encoding_rs",
+ "flate2",
  "kamafeu-formats",
  "kamafeu-model",
  "soundcraft-dsp",

@@ -40,7 +40,33 @@ fn pitch_marks(vowel: &[f32], period: f64, radius: usize) -> Vec<usize> {
     marks
 }
 
-pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: usize, lead: usize) -> Result<Vec<f32>, String> {
+/// Both halves of a join meet at the midpoint in semitones. A cubic ramp
+/// flattens at the stable pitch. Short syllables always keep a steady centre.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Glide {
+    pub incoming: f64,
+    pub outgoing: f64,
+    pub width: usize,
+    /// Extra tail for crossfading. Never stretch the earlier audio to fill it.
+    pub extension: usize,
+}
+
+impl Glide {
+    fn ratio(self, frame: usize, duration: usize) -> f64 {
+        let width = self.width.min(duration / 3);
+        if width == 0 {
+            return 1.0;
+        }
+        let ease = |distance: usize| {
+            let t = 1.0 - (distance as f64 / width as f64).min(1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let semitones = self.incoming * ease(frame) + self.outgoing * ease(duration.saturating_sub(frame));
+        (semitones / 12.).exp2()
+    }
+}
+
+pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: usize, lead: usize, glide: Glide) -> Result<Vec<f32>, String> {
     let vowel = input.get(fixed..).ok_or("fixed consonant exceeds the sample")?;
     let period = estimate_period(vowel, rate).ok_or("no stable vowel pitch after the fixed consonant")?;
     // Widen the grain for downward transpositions so adjacent windows still meet.
@@ -59,17 +85,18 @@ pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: 
     let window: Vec<f32> = (0..2 * radius).map(|i| (0.5 - 0.5 * (PI * i as f64 / radius as f64).cos()) as f32).collect();
     let ms = 1000.0 / f64::from(rate);
     let duration = (note.end - note.start) as f64 * ms;
+    let sustain = (length - attack).saturating_sub(glide.extension).max(1);
     let mut center = attack as f64;
     while center < (length + radius) as f64 {
         let dest = center.round() as usize;
-        let progress = ((center - attack as f64) / (length - attack) as f64).min(1.0);
+        let progress = ((center - attack as f64) / sustain as f64).min(1.0);
         let mark = marks[(progress * (marks.len() - 1) as f64).round() as usize];
         for (i, &weight) in window.iter().enumerate().take((length + radius) - dest).skip(radius.saturating_sub(dest)) {
             let out = dest + i - radius;
             output[out] += vowel[mark + i - radius] * weight;
             weights[out] += weight;
         }
-        let pitch = note.hz((center - lead as f64) * ms, duration);
+        let pitch = note.hz((center - lead as f64) * ms, duration) * glide.ratio(dest.saturating_sub(attack), sustain);
         if !pitch.is_finite() || !(20.0..=6000.0).contains(&pitch) {
             return Err("vibrato outside the supported pitch range".into());
         }

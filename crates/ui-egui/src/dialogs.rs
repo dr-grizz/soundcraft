@@ -127,6 +127,8 @@ pub struct Dialogs {
     after_save: Option<(String, Value)>,
     /// Import Audio's choice to link its file instead of copying it.
     link_audio: bool,
+    // A local picker convenience, never written to the session.
+    voicebank: String,
     /// A session the browser read while the open one had changes, waiting for `SaveChanges`.
     pending_session: Option<(String, Vec<u8>)>,
     /// The naming scheme Strip Silence gives the clips it leaves, kept from one use to the next.
@@ -222,6 +224,10 @@ impl Dialogs {
         ) {
             self.open = None;
         }
+    }
+
+    pub(crate) fn open_lyrics(&mut self, s: &Session, id: ClipId) {
+        self.open = Some(Dialog::Vocal(Box::new(VocalForm::for_clip(s, Some(id), &self.voicebank, true))));
     }
 
     pub fn open_rename_track(&mut self, id: TrackId, name: &str) {
@@ -341,7 +347,7 @@ impl Dialogs {
                 }
             }
             "file.import_audio" => Dialog::PathPrompt { cmd: id.into(), title: "Import Audio".into(), path: home, key: "path".into() },
-            "vocal.render" => Dialog::Vocal(Box::new(VocalForm::new(e.session()))),
+            "vocal.render" => Dialog::Vocal(Box::new(VocalForm::new(e.session(), &self.voicebank))),
             "file.import_midi" => Dialog::PathPrompt { cmd: id.into(), title: "Import MIDI".into(), path: home, key: "path".into() },
             "session.open" => Dialog::PathPrompt { cmd: id.into(), title: "Open Session".into(), path: home, key: "path".into() },
             "session.save" if e.path.is_some() => return false,
@@ -846,7 +852,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                     });
                 }
                 Dialog::Vocal(form) => {
-                    action = form.show(app, ui, enter).map(|p| ("vocal.render".into(), p));
+                    action = form.show(app, ui, enter);
                 }
                 Dialog::PathPrompt { cmd, path, key, .. } => {
                     if let Some(c) = path_prompt_form(app, ui, cmd, path, key, enter) {
@@ -1046,6 +1052,7 @@ fn dispatch_action(app: &mut SoundApp, cmd: &str, params: Value) {
         "file.import_audio" => crate::import::start(app, params),
         "vocal.render" => crate::import::start_vocal(app, params),
         _ => match run_then(app, cmd, params) {
+            Ok(_) if cmd == "vocal.lyrics" => app.ui.status = crate::localization::text("Updated clip lyrics").into(),
             Ok(v) if cmd == "file.export_clips" => {
                 app.ui.status = crate::localized_format!("Exported {} clip(s) to {}", v["written"], v["dir"].as_str().unwrap_or_default());
             }

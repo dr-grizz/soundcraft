@@ -29,6 +29,72 @@ pub struct MidiEditorState {
     /// The header toolbar's width last frame, so it can be laid out left to right yet end at the
     /// header's right edge.
     pub toolbar_width: f32,
+    /// Cache dictionary work between document edits.
+    pub lyrics: LyricLane,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LyricLane {
+    key: Option<(ClipId, u64)>,
+    words: Vec<(i64, i64, String)>,
+    mismatch: bool,
+}
+
+impl LyricLane {
+    fn update(&mut self, engine: &soundcraft_engine::Engine, id: ClipId) {
+        let key = Some((id, engine.revision));
+        if self.key == key {
+            return;
+        }
+        self.key = key;
+        self.words.clear();
+        self.mismatch = false;
+        let s = engine.session();
+        let Some(line) = soundcraft_engine::cmd::saved_lyrics(s, id) else {
+            return;
+        };
+        let (Ok(parts), Ok((notes, origin))) = (soundcraft_engine::cmd::pronounce(&line.lyrics), soundcraft_engine::cmd::vocal_notes(s, id)) else {
+            self.mismatch = true;
+            return;
+        };
+        if parts.len() != notes.len() {
+            self.mismatch = true;
+            return;
+        }
+        let base = s.tempo.samples_to_ticks(origin, s.sample_rate);
+        let tick = |frame: usize| s.tempo.samples_to_ticks(origin.saturating_add(frame as i64), s.sample_rate).saturating_sub(base);
+        for (part, note) in parts.into_iter().zip(notes) {
+            if (part.part > 1 || part.held)
+                && let Some(last) = self.words.last_mut()
+            {
+                last.1 = tick(note.end);
+            } else {
+                self.words.push((tick(note.start), tick(note.end), part.word));
+            }
+        }
+    }
+
+    fn show(&self, ui: &mut Ui, row: Rect, ticks: i64) -> f32 {
+        if (!self.mismatch && self.words.is_empty()) || row.height() < VEL_H + HEADER_H + 3.0 * ROW_H {
+            return row.min.y;
+        }
+        let lane = Rect::from_min_size(row.min, vec2(row.width(), HEADER_H));
+        ui.painter().rect_filled(lane, 0., Tokens::current().panel_bg2);
+        let mut labels = ui.new_child(egui::UiBuilder::new().max_rect(lane));
+        labels.set_clip_rect(lane.intersect(ui.clip_rect()));
+        if self.mismatch {
+            labels.label(crate::localization::text("Edit lyrics to match the current notes."));
+        } else {
+            let x = |t: i64| lane.min.x + lane.width() * (t as f32 / ticks as f32);
+            for (start, end, label) in &self.words {
+                let r = Rect::from_min_max(pos2(x(*start), lane.min.y), pos2(x(*end), lane.max.y));
+                if r.width() >= 8. && labels.is_rect_visible(r) {
+                    labels.put(r, egui::Label::new(label).truncate()).on_hover_text(label);
+                }
+            }
+        }
+        lane.max.y
+    }
 }
 
 impl MidiEditorState {
@@ -344,6 +410,8 @@ pub fn show(app: &mut SoundApp, ui: &mut Ui) {
     let sr = s.sample_rate;
     let base_tick = s.tempo.samples_to_ticks(clip.start, sr);
     let len_ticks = (s.tempo.samples_to_ticks(clip.end(), sr) - base_tick).max(1);
+    app.midi.lyrics.update(&app.engine, cid);
+    let body_top = app.midi.lyrics.show(ui, Rect::from_min_max(pos2(full.min.x + KEY_W, body_top), pos2(full.max.x - 4., full.max.y)), len_ticks);
     let roll = Rect::from_min_max(pos2(full.min.x + KEY_W, body_top), pos2(full.max.x - 4.0, full.max.y - VEL_H - 4.0));
     let keys = Rect::from_min_max(pos2(full.min.x, roll.min.y), pos2(roll.min.x, roll.max.y));
     let vel = Rect::from_min_max(pos2(roll.min.x, roll.max.y + 4.0), pos2(roll.max.x, full.max.y - 2.0));
@@ -597,6 +665,15 @@ fn midi_toolbar(app: &mut SoundApp, ui: &mut Ui, row: Rect, min_left: f32, own_r
         }
     });
     widths.push(actions.response.rect.width());
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let lyrics =
+            tb.small_button(crate::localization::text("Lyrics…")).on_hover_text(crate::localization::text("Edit lyrics and render this MIDI clip"));
+        widths.push(lyrics.rect.width());
+        if lyrics.clicked() {
+            app.dialogs.open_lyrics(app.engine.session(), cid);
+        }
+    }
     widths.push(grid_menu(app, &mut tb));
     let vel_down = crate::localization::text("Vel −10");
     let resp = tb.small_button(vel_down);

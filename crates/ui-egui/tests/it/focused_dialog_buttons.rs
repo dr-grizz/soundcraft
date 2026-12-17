@@ -346,3 +346,35 @@ fn a_held_enter_still_presses_another_dialogs_focused_ok() {
     assert_eq!(h.state().dialogs.open_name(), None, "the repeated Enter pressed OK");
     assert_eq!(h.state().engine.session().groups.len(), groups + 1);
 }
+
+#[test]
+fn lyrics_follow_the_editor_clip_and_can_be_applied_by_keyboard_without_a_bank() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    let track = app.run("track.new", json!({"kind":"midi","name":"Melody"})).unwrap()["tracks"][0].clone();
+    let clip = app.run("midi.new_clip", json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    for start in [0, 960] {
+        app.run("midi.note_add", json!({"clip":clip,"start_ticks":start,"pitch":60,"length_ticks":960})).unwrap();
+    }
+    app.run("edit.select", json!({"tracks":[track],"clips":[clip]})).unwrap();
+    app.ui.show_midi_editor = true;
+    let mut h = harness(app);
+    enter_on(&mut h, "Lyrics…");
+    assert_eq!(h.state().dialogs.open_name(), Some("vocal"));
+    h.get_by_role_and_label(Role::MultilineTextInput, "Lyrics").focus();
+    h.run_steps(2);
+    h.event(Event::Text("Hello".into()));
+    h.run_steps(3);
+    h.get_by_label("HH AH");
+    h.get_by_label("L OW");
+    h.get_by_label("Override for note 2 (C3)").focus();
+    h.run_steps(2);
+    h.event(Event::Text("lo".into()));
+    h.run_steps(2);
+    enter_on(&mut h, "Apply lyrics");
+    assert_eq!(h.state().dialogs.open_name(), None);
+    let saved = h.state_mut().run("vocal.preview", json!({"clip":clip})).unwrap();
+    assert_eq!(saved["lyrics"], "Hello");
+    assert_eq!(saved["overrides"], json!(["", "lo"]));
+    h.get_by_label("Hello");
+    assert_eq!(h.state().engine.session().tracks.len(), 1);
+}

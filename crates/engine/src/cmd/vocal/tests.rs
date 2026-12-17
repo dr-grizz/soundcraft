@@ -69,3 +69,49 @@ fn a_voicebank_cannot_follow_sample_links_outside_its_directory() {
     assert!(err.to_string().contains("outside"), "{err}");
     assert!(!engine.is_dirty());
 }
+
+#[test]
+fn english_lyrics_are_editable_undoable_and_reusable_after_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let oto = dir.path().join("oto.ini");
+    fs::write(&oto, "one.wav=hh ah,0,0,0,0,0\none.wav=custom,0,0,0,0,0").unwrap();
+    write_sample(&dir.path().join("one.wav"));
+    let mut e = Engine::default();
+    let track = e.execute("track.new", &json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = e.execute("midi.new_clip", &json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    for tick in [0, 960] {
+        e.execute("midi.note_add", &json!({"clip":clip,"start_ticks":tick,"pitch":60,"length_ticks":960})).unwrap();
+    }
+    let before = e.session().to_json().unwrap();
+    let preview = e.execute("vocal.preview", &json!({"clip":clip,"lyrics":"Hello","oto":oto})).unwrap();
+    assert_eq!(preview["missing"], 1);
+    assert_eq!(preview["syllables"][1]["phones"], "L OW");
+    assert!(e.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":"Hello world"})).is_err());
+    assert!(e.execute(ID, &json!({"clip":clip,"lyrics":"Hello","oto":oto})).is_err());
+    assert_eq!(e.session().to_json().unwrap(), before);
+    let applied = json!({"clip":clip,"lyrics":"Hello","overrides":["","custom"],"transition_ms":82,"vibrato_cents":26});
+    e.execute("vocal.lyrics", &applied).unwrap();
+    assert!(e.undo());
+    assert_eq!(e.session().to_json().unwrap(), before);
+    assert!(e.redo());
+    let path = dir.path().join("lyrics.scraft");
+    e.execute("session.save_as", &json!({"path":path})).unwrap();
+    let mut reopened = Engine::default();
+    reopened.execute("session.open", &json!({"path":path})).unwrap();
+    let params = json!({"clip":clip,"oto":oto});
+    let checked = reopened.execute("vocal.preview", &params).unwrap();
+    assert_eq!(checked["overrides"], applied["overrides"]);
+    assert_eq!(checked["vibrato_cents"], 26);
+    assert_eq!(checked["missing"], 0);
+    let result = reopened.execute(ID, &params).unwrap();
+    assert_eq!(result["transition_ms"], 82);
+    assert_eq!(result["notes"], 2);
+    assert!(reopened.undo());
+    let take = super::vocal_request(&reopened, &params).unwrap().prepare().unwrap();
+    reopened.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":"hello","overrides":["","custom"]})).unwrap();
+    reopened.offer_vocal(take);
+    assert!(reopened.execute(ID, &params).is_err());
+    assert_eq!(reopened.session().tracks.len(), 1);
+    reopened.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":""})).unwrap();
+    assert!(reopened.execute("vocal.preview", &params).is_err());
+}
