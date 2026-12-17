@@ -17,7 +17,7 @@ impl SoundApp {
         #[cfg(any(unix, windows))]
         {
             self.media.search_after_load();
-            self.imports.cancel_links();
+            self.imports.cancel_session_imports();
         }
     }
 

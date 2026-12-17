@@ -226,7 +226,7 @@ pub(crate) fn place_decoded(e: &mut Engine, name: &str, d: DecodedImport, path: 
     Ok(placed)
 }
 
-fn place_import(
+pub(crate) fn place_import(
     e: &mut Engine,
     name: &str,
     metadata: (FileFormat, u64),

@@ -1,0 +1,19 @@
+[package]
+name = "soundcraft-vocal"
+description = "Offline singing synthesis from a score and a sampled voicebank"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+soundcraft-dsp.workspace = true
+encoding_rs = "0.8"
+# Use the standalone libraries together at one revision, without the editor or its native runtime.
+andromeda-wavtool = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d8d11b023ef26bcf22db0e7489bd5716193500" }
+kamafeu-model = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d8d11b023ef26bcf22db0e7489bd5716193500" }
+kamafeu-formats = { git = "https://github.com/studiopomar/kamafeu", rev = "b2d8d11b023ef26bcf22db0e7489bd5716193500" }
+
+[lints]
+workspace = true

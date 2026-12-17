@@ -31,7 +31,9 @@ pub mod recovery;
 pub(crate) mod setup_forms;
 pub mod spot;
 mod value_forms;
+mod vocal;
 use value_forms::HiddenWhen as _;
+pub use vocal::VocalForm;
 
 #[derive(Debug, Clone)]
 pub enum Dialog {
@@ -48,6 +50,7 @@ pub enum Dialog {
     // Track › Delete: the tracks `track.delete` takes, their names when it opened, and the question that names them.
     DeleteTracks { tracks: Vec<TrackId>, names: Vec<String>, message: String },
     PathPrompt { cmd: String, title: String, path: String, key: String },
+    Vocal(Box<VocalForm>),
     Number { cmd: String, title: String, key: String, value: f64, suffix: String },
     TempoChange { at: Samples, bpm: f64 }, // from double-clicking the tempo ruler
     Spot(crate::spot::Spot),
@@ -170,6 +173,7 @@ impl Dialogs {
             Dialog::Unloop { .. } => "unloop",
             Dialog::DeleteTracks { .. } => "delete_tracks",
             Dialog::PathPrompt { .. } => "path",
+            Dialog::Vocal(_) => "vocal",
             Dialog::Number { .. } => "number",
             Dialog::TempoChange { .. } => "tempo_change",
             Dialog::Spot(_) => "spot",
@@ -211,6 +215,7 @@ impl Dialogs {
                     | Dialog::Unloop { .. }
                     | Dialog::DeleteTracks { .. }
                     | Dialog::AutoRename { .. }
+                    | Dialog::Vocal(_)
                     | Dialog::Spot(_)
                     | Dialog::Group { .. }
             )
@@ -336,6 +341,7 @@ impl Dialogs {
                 }
             }
             "file.import_audio" => Dialog::PathPrompt { cmd: id.into(), title: "Import Audio".into(), path: home, key: "path".into() },
+            "vocal.render" => Dialog::Vocal(Box::new(VocalForm::new(e.session()))),
             "file.import_midi" => Dialog::PathPrompt { cmd: id.into(), title: "Import MIDI".into(), path: home, key: "path".into() },
             "session.open" => Dialog::PathPrompt { cmd: id.into(), title: "Open Session".into(), path: home, key: "path".into() },
             "session.save" if e.path.is_some() => return false,
@@ -700,6 +706,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
         Dialog::DeleteTracks { tracks, .. } if tracks.len() == 1 => "Delete Track",
         Dialog::DeleteTracks { .. } => "Delete Tracks",
         Dialog::PathPrompt { title, .. } | Dialog::Number { title, .. } => title.as_str(),
+        Dialog::Vocal(_) => "Render Vocal",
         Dialog::TempoChange { .. } => "Tempo Change (BPM)",
         Dialog::Spot(_) => "Spot",
         Dialog::Fades { .. } => "Fades",
@@ -837,6 +844,9 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
                             action = Some(unloop_action(clips, true));
                         }
                     });
+                }
+                Dialog::Vocal(form) => {
+                    action = form.show(app, ui, enter).map(|p| ("vocal.render".into(), p));
                 }
                 Dialog::PathPrompt { cmd, path, key, .. } => {
                     if let Some(c) = path_prompt_form(app, ui, cmd, path, key, enter) {
@@ -1015,18 +1025,7 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
     let saving = action.as_ref().is_some_and(|(cmd, _)| cmd.starts_with("session.save"));
     if let Some((cmd, params)) = action {
         keep = d.floats();
-        if cmd == "file.import_audio" {
-            // Decoded in the background so a long file doesn't freeze the app (#597).
-            crate::import::start(app, params);
-        } else {
-            match run_then(app, &cmd, params) {
-                Ok(v) if cmd == "file.export_clips" => {
-                    app.ui.status = crate::localized_format!("Exported {} clip(s) to {}", v["written"], v["dir"].as_str().unwrap_or_default());
-                }
-                Ok(_) => {}
-                Err(e) => app.ui.status = e,
-            }
-        }
+        dispatch_action(app, &cmd, params);
     }
     if saving
         && let Some((then, params)) = app.dialogs.after_save.take()
@@ -1039,6 +1038,21 @@ pub fn show(app: &mut SoundApp, ui: &mut egui::Ui) {
         app.dialogs.open = Some(d);
     }
     setup_forms::close_stale(app);
+}
+
+fn dispatch_action(app: &mut SoundApp, cmd: &str, params: Value) {
+    match cmd {
+        // Work off the UI thread so long imports don't freeze the app (#597).
+        "file.import_audio" => crate::import::start(app, params),
+        "vocal.render" => crate::import::start_vocal(app, params),
+        _ => match run_then(app, cmd, params) {
+            Ok(v) if cmd == "file.export_clips" => {
+                app.ui.status = crate::localized_format!("Exported {} clip(s) to {}", v["written"], v["dir"].as_str().unwrap_or_default());
+            }
+            Ok(_) => {}
+            Err(e) => app.ui.status = e,
+        },
+    }
 }
 
 /// Runs a dialog's command, or what `SaveChanges` carries on with.

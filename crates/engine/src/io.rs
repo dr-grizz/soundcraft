@@ -27,7 +27,7 @@ pub use bundle::{BUNDLE_EXTENSION, open_session_bytes, session_bundle};
 #[cfg(any(unix, windows))]
 pub use import::decode_link;
 pub use import::{DecodedImport, add_source, decode_import, import_audio_bytes, load_sampler_bytes, relink_videos};
-pub(crate) use import::{MAX_IMPORT_SAMPLES, at_rate, place_decoded};
+pub(crate) use import::{MAX_IMPORT_SAMPLES, at_rate, place_decoded, place_import};
 pub use midi::{export_midi, import_midi_bytes};
 pub use midi_take::{
     MAX_MIDI_TAKE_EVENTS, MidiPass, MidiTake, MidiTakeEvent, add_midi_recording, add_midi_recording_from, midi_record_inputs, records_midi,
@@ -141,10 +141,14 @@ pub(crate) fn probe_file(path: &Path) -> Result<craft_audio::AudioInfo> {
 /// refused instead of read. Where the handle's identity can't be read (non-Unix targets) the
 /// resolved path is checked against `root` alone.
 pub(crate) fn read_file_inside(path: &Path, root: &Path) -> Result<Vec<u8>> {
+    read_bounded_inside(path, root, u64::MAX)
+}
+
+pub(crate) fn read_bounded_inside(path: &Path, root: &Path, limit: u64) -> Result<Vec<u8>> {
     use std::io::Read;
     crate::file_access::check_read(path).map_err(EngineError::Io)?;
     let err = |err: std::io::Error| EngineError::Io(format!("{}: {err}", path.display()));
-    let mut file = open_regular(path)?;
+    let file = open_regular(path)?;
     let key = canonical_path(path)?;
     #[cfg(unix)]
     {
@@ -158,7 +162,10 @@ pub(crate) fn read_file_inside(path: &Path, root: &Path) -> Result<Vec<u8>> {
         return Err(EngineError::Io(format!("{}: outside the folder it must stay in", path.display())));
     }
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(err)?;
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(err)?;
+    if bytes.len() as u64 > limit {
+        return Err(EngineError::Io(format!("{}: file exceeds {limit} bytes", path.display())));
+    }
     Ok(bytes)
 }
 

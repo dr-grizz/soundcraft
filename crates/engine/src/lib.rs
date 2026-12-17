@@ -252,6 +252,7 @@ pub struct Engine {
     pub last_selection: Option<(soundcraft_time::Range, Vec<TrackId>)>,
     /// Audio decoded off the UI thread, waiting for its `file.import_audio` (see `offer_import`).
     imports: Vec<io::DecodedImport>,
+    prepared_vocal: Option<cmd::PreparedVocal>,
     /// The heights Zoom Toggle fits tracks to (see `shown_height`).
     pub(crate) zoom_fit: ZoomFit,
     /// A finished search of the Media Folders ([`Engine::offer_refresh`]).
@@ -362,6 +363,7 @@ impl Engine {
             messages: Vec::new(),
             last_selection: None,
             imports: Vec::new(),
+            prepared_vocal: None,
             zoom_fit: ZoomFit::default(),
             #[cfg(any(unix, windows))]
             refreshed: None,
@@ -376,6 +378,11 @@ impl Engine {
         self.imports.push(d);
         let extra = self.imports.len().saturating_sub(MAX_OFFERED_IMPORTS);
         self.imports.drain(..extra);
+    }
+
+    /// The next vocal.render places this take only if its inputs and rate still match.
+    pub fn offer_vocal(&mut self, take: cmd::PreparedVocal) {
+        self.prepared_vocal = Some(take);
     }
 
     /// Hands over a search of the Media Folders run off the UI thread: the next `media.refresh`
@@ -393,6 +400,7 @@ impl Engine {
     /// Drops audio offered for imports that never ran (the command failed or was not sent).
     pub fn drop_offered_imports(&mut self) {
         self.imports.clear();
+        self.prepared_vocal = None;
     }
 
     /// The offered audio of the file at `path`, if it was decoded for the session's current rate

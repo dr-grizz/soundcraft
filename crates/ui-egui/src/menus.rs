@@ -173,6 +173,7 @@ const DIALOG_COMMANDS: &[&str] = &[
     "session.new",
     "file.import_audio",
     "file.import_midi",
+    "vocal.render",
     "session.open",
     "session.save",
     "session.save_as",
@@ -259,6 +260,8 @@ pub fn tree() -> Vec<MenuNode> {
         }
         insert_path(&mut roots, line);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    insert_path(&mut roots, "File > Import > Render Vocal...");
     insert_path(&mut roots, "Window > Reset Panel Layout");
     // Not in the observed catalog either; Pro Tools lists it right under Identify Sync Point.
     if let Some(clip) = roots.iter_mut().find(|n| n.path == "Clip") {

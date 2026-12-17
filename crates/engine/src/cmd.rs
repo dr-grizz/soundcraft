@@ -39,10 +39,12 @@ mod transport;
 mod video;
 mod view;
 mod view_more;
+mod vocal;
 mod vst3;
 mod zoom_toggle;
 
 pub use mix::{send_level_target, send_slot_target};
+pub use vocal::{PreparedVocal, VocalRequest, vocal_request};
 
 #[cfg(test)]
 mod panic_probe {
@@ -169,6 +171,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(instrument::specs());
         v.extend(sampler::specs());
         v.extend(video::specs());
+        v.extend(vocal::specs());
         v.extend(zoom_toggle::specs());
         v.extend(strip_silence::specs());
         v.extend(room_tone::specs());

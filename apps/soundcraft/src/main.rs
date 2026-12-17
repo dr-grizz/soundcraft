@@ -162,6 +162,8 @@ fn services() -> Services {
                 "session.open" => d.add_filter("SoundCraft Session", &["scraft"]),
                 "file.import_aaf" => d.add_filter("AAF session data", &["aaf"]),
                 "file.import_midi" => d.add_filter("MIDI", &["mid", "midi", "smf"]),
+                "vocal.score" => d.add_filter("UST", &["ust"]),
+                "vocal.voicebank" => d.add_filter("oto.ini", &["ini"]),
                 _ => d.add_filter("Audio", craft_audio::DECODE_EXTENSIONS),
             };
             d.pick_file()

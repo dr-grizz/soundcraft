@@ -179,6 +179,12 @@ and **⌥⌘↑/↓** its timebase. **⇧⌃⌘↓/↑** adds/removes the active
 **⇧⌘↓/↑** works too. Windows/Linux use **Ctrl** for **⌘**. The active row follows the
 field you click. A new row starts with its count focused and selected; Enter creates and Escape cancels.
 
+### Vocal rendering in this fork
+
+Select a MIDI clip and choose **File → Import → Render Vocal**. Pick a voicebank's
+`oto.ini` and enter the syllables to sing. You can also start from a UST score.
+See [Rendering a vocal](docs/vocal-rendering.md) for examples and limits.
+
 ### MIDI keyboards
 
 Plug a keyboard in, record-enable an instrument track (its **R** button) and play: the keyboard

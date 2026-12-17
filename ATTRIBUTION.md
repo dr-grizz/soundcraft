@@ -19,6 +19,15 @@ The demo session's audio (drums, bass, pad) and its MIDI parts are synthesised i
 `crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No sample files
 are bundled.
 
+## Singing synthesis
+
+| Component | Source | License |
+|---|---|---|
+| UST reader, score model, Andromeda envelopes and Galapagos dependency | [Kamafeu Contributors, 4.0.0 workspace](https://github.com/studiopomar/kamafeu/tree/b2d8d11b023ef26bcf22db0e7489bd5716193500), unmodified Rust library dependencies | MIT |
+| Shift-JIS text decoding | [encoding_rs 0.8.44](https://crates.io/crates/encoding_rs/0.8.44) | MIT and BSD-3-Clause |
+| Score library dependencies | [yaml_serde 0.10.7](https://crates.io/crates/yaml_serde/0.10.7), [libyaml-rs 0.3.0](https://crates.io/crates/libyaml-rs/0.3.0), [midly 0.5.3](https://crates.io/crates/midly/0.5.3), [ryu 1.0.23](https://crates.io/crates/ryu/1.0.23) | MIT, MIT, Unlicense, BSL-1.0 respectively |
+| Test scores, timing entries and tones | Written and synthesized in `crates/vocal/src/tests.rs`, `crates/engine/src/cmd/vocal/tests.rs` and `crates/ui-egui/src/import.rs` by the SoundCraft contributors | MIT OR Apache-2.0 |
+
 ## Fonts
 
 SoundCraft ships one font file, for the web build only. Everything else is the default fonts

@@ -9,14 +9,21 @@ use serde_json::Value;
 use soundcraft_engine::file_access;
 use std::collections::VecDeque;
 
+#[cfg(not(target_arch = "wasm32"))]
+enum Prepared {
+    Audio(soundcraft_engine::io::DecodedImport),
+    Vocal(soundcraft_engine::cmd::PreparedVocal),
+}
+
 struct Queued {
+    command: &'static str,
     params: Value,
     roots: Option<std::sync::Arc<file_access::AutomationRoots>>,
 }
 
 impl Queued {
     fn new(params: Value) -> Self {
-        Self { params, roots: file_access::current() }
+        Self { command: "file.import_audio", params, roots: file_access::current() }
     }
 }
 
@@ -35,18 +42,18 @@ struct Running {
     name: String,
     /// The session rate the audio is decoded for.
     rate: u32,
-    rx: std::sync::mpsc::Receiver<Result<soundcraft_engine::io::DecodedImport, String>>,
+    rx: std::sync::mpsc::Receiver<Result<Prepared, String>>,
 }
 
 impl Imports {
-    /// A queued Link belongs to the document where it was requested.
+    /// A link or a vocal with an edit position belongs to the document that requested it.
     #[cfg(any(unix, windows))]
-    pub(crate) fn cancel_links(&mut self) {
-        self.queue.retain(|q| !linking(&q.params));
+    pub(crate) fn cancel_session_imports(&mut self) {
+        self.queue.retain(|q| q.command != "vocal.render" && !linking(&q.params));
         // A decoder may still own a large buffer. Keep its slot until it returns,
         // even if the new document immediately queues another import.
         if let Some(r) = self.running.as_mut()
-            && linking(&r.job.params)
+            && (r.job.command == "vocal.render" || linking(&r.job.params))
         {
             r.cancelled = true;
         }
@@ -97,10 +104,15 @@ pub fn start(app: &mut SoundApp, params: Value) {
         }
     }
     if cfg!(target_arch = "wasm32") || params.get("path").and_then(Value::as_str).is_none() {
-        run_now(app, params);
+        run_now(app, "file.import_audio", params);
         return;
     }
     app.imports.queue.push_back(Queued::new(params));
+}
+
+/// Queue a score with the edit position captured when the dialog opened.
+pub fn start_vocal(app: &mut SoundApp, params: Value) {
+    app.imports.queue.push_back(Queued { command: "vocal.render", ..Queued::new(params) });
 }
 
 /// Starts the next import, and places a finished one. Called every frame from `logic`.
@@ -118,7 +130,7 @@ pub fn step(app: &mut SoundApp, ctx: &egui::Context) {
     {
         let _ = ctx;
         while let Some(job) = app.imports.queue.pop_front() {
-            file_access::confine(job.roots.as_ref(), || run_now(app, job.params));
+            file_access::confine(job.roots.as_ref(), || run_now(app, job.command, job.params));
         }
     }
 }
@@ -127,7 +139,9 @@ pub fn step(app: &mut SoundApp, ctx: &egui::Context) {
 fn spawn(app: &mut SoundApp, job: Queued, ctx: &egui::Context) {
     let params = &job.params;
     let roots = job.roots.clone();
-    let path = params.get("path").and_then(Value::as_str).unwrap_or_default().to_string();
+    let vocal = (job.command == "vocal.render")
+        .then(|| file_access::confine(roots.as_ref(), || soundcraft_engine::cmd::vocal_request(&app.engine, params).map_err(|e| e.to_string())));
+    let path = params.get(if vocal.is_some() { "ust" } else { "path" }).and_then(Value::as_str).unwrap_or("MIDI").to_string();
     let name = std::path::Path::new(&path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned());
     let rate = app.engine.session().sample_rate.hz();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -136,6 +150,12 @@ fn spawn(app: &mut SoundApp, job: Queued, ctx: &egui::Context) {
     let folders = linking(params).then(|| app.engine.media_catalog.clone());
     let work = move || {
         file_access::confine(roots.as_ref(), || {
+            if let Some(request) = vocal {
+                let result = request.and_then(|r| r.prepare().map(Prepared::Vocal).map_err(|err| err.to_string()));
+                let _ = tx.send(result);
+                ctx.request_repaint();
+                return;
+            }
             #[cfg(any(unix, windows))]
             let r = match &folders {
                 Some(folders) => soundcraft_engine::io::decode_link(&path, rate, folders),
@@ -143,7 +163,7 @@ fn spawn(app: &mut SoundApp, job: Queued, ctx: &egui::Context) {
             };
             #[cfg(not(any(unix, windows)))]
             let r = soundcraft_engine::io::decode_import(&path, rate);
-            let r = r.map_err(|e| e.to_string());
+            let r = r.map(Prepared::Audio).map_err(|e| e.to_string());
             let _ = tx.send(r);
             ctx.request_repaint();
         })
@@ -153,7 +173,7 @@ fn spawn(app: &mut SoundApp, job: Queued, ctx: &egui::Context) {
         Ok(_) => app.imports.running = Some(Running { job, name, rate, rx, cancelled: false }),
         // No thread to spare: import the old way rather than not at all.
         Err(_) => {
-            file_access::confine(job.roots.as_ref(), || run_now(app, job.params));
+            file_access::confine(job.roots.as_ref(), || run_now(app, job.command, job.params));
         }
     }
 }
@@ -174,9 +194,12 @@ fn finish(app: &mut SoundApp) {
     }
     match done {
         Ok(decoded) => {
-            app.engine.offer_import(decoded);
+            match decoded {
+                Prepared::Audio(audio) => app.engine.offer_import(audio),
+                Prepared::Vocal(vocal) => app.engine.offer_vocal(vocal),
+            }
             let linking = linking(&job.params);
-            if file_access::confine(job.roots.as_ref(), || run_now(app, job.params)) {
+            if file_access::confine(job.roots.as_ref(), || run_now(app, job.command, job.params)) {
                 app.ui.status = if linking {
                     crate::localized_format!("Linked {name}", name = name)
                 } else {
@@ -195,9 +218,9 @@ fn linking(params: &Value) -> bool {
     params.get("link").and_then(Value::as_bool) == Some(true)
 }
 
-/// Runs `file.import_audio` on this thread; the status line shows a failure. True on success.
-fn run_now(app: &mut SoundApp, params: Value) -> bool {
-    match app.run("file.import_audio", params) {
+/// Run the placement command on this thread and show any failure in the status line.
+fn run_now(app: &mut SoundApp, command: &str, params: Value) -> bool {
+    match app.run(command, params) {
         Ok(_) => true,
         Err(e) => {
             app.ui.status = e;
@@ -272,6 +295,64 @@ mod tests {
         settle(&mut app, &ctx);
         assert_eq!(app.engine.session().sources.len(), 1);
         assert!(app.ui.status.starts_with("Imported next.wav"));
+    }
+
+    #[test]
+    fn vocal_import_places_at_the_original_selection_and_cancels_on_document_change() {
+        let ctx = egui::Context::default();
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        let path = "File > Import > Render Vocal...";
+        let command = crate::menus::command_for_path(path, &[]).unwrap();
+        crate::menus::invoke_menu(&mut app, &command, path);
+        assert_eq!(app.dialogs.open_name(), Some("vocal"));
+        app.dialogs.open = None;
+        let file = std::path::PathBuf::from(tone_wav("vocal-test.wav"));
+        let oto = file.with_extension("ini");
+        let ust = file.with_extension("ust");
+        std::fs::write(&oto, "vocal-test.wav=a,0,0,0,0,0").unwrap();
+        std::fs::write(&ust, "[#SETTING]\nTempo=120\n[#0000]\nLength=480\nLyric=a\nNoteNum=62\n[#TRACKEND]\n").unwrap();
+        let params = json!({"oto":oto,"ust":ust,"at":8000});
+        start_vocal(&mut app, params.clone());
+        app.document_replaced();
+        assert!(!app.imports.busy());
+        start_vocal(&mut app, params);
+        assert!(app.engine.session().tracks.is_empty());
+        settle(&mut app, &ctx);
+        assert_eq!(app.engine.session().tracks.len(), 1, "{}", app.ui.status);
+        assert_eq!(app.engine.session().tracks[0].clips()[0].start, 8000);
+        assert!(app.engine.undo());
+        assert!(app.engine.session().tracks.is_empty());
+    }
+
+    #[test]
+    fn selected_midi_sings_a_repeated_alias_and_disallows_stale_takes() {
+        let ctx = egui::Context::default();
+        let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        let file = std::path::PathBuf::from(tone_wav("midi-vocal.wav"));
+        let oto = file.with_extension("ini");
+        std::fs::write(&oto, "midi-vocal.wav=la,0,0,0,0,0").unwrap();
+        let track = app.run("track.new", json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+        let clip = app.run("midi.new_clip", json!({"track":track, "start":4800,"length":48000})).unwrap()["clip"].clone();
+        for (start, pitch) in [(0, 60), (960, 62)] {
+            app.run("midi.note_add", json!({"clip":clip,"start_ticks":start,"length_ticks":960,"pitch":pitch})).unwrap();
+        }
+        app.run("edit.select", json!({"clips":[clip]})).unwrap();
+        assert!(app.dialogs.open_for_command(&app.engine, "vocal.render"));
+        let Some(crate::dialogs::Dialog::Vocal(form)) = app.dialogs.open.take() else { panic!("missing vocal dialog") };
+        let mut params = form.params();
+        assert_eq!(params["clip"], clip);
+        params["oto"] = json!(oto);
+        start_vocal(&mut app, params.clone());
+        step(&mut app, &ctx);
+        app.run("midi.note_edit", json!({"clip":clip,"index":0,"pitch":66})).unwrap();
+        settle(&mut app, &ctx);
+        assert_eq!(app.engine.session().tracks.len(), 1);
+        assert!(app.ui.status.contains("score changed"), "{}", app.ui.status);
+        start_vocal(&mut app, params);
+        settle(&mut app, &ctx);
+        assert_eq!(app.engine.session().tracks.len(), 2, "{}", app.ui.status);
+        let sung = &app.engine.session().tracks[1].clips()[0];
+        assert_eq!((sung.start, sung.length), (4800, 48000));
     }
 
     /// Issue #597: starting an import returns at once; the clip lands, as one undo step, later.
