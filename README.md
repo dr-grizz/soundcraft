@@ -182,7 +182,9 @@ field you click. A new row starts with its count focused and selected; Enter cre
 ### Vocal rendering in this fork
 
 Open **Lyrics…** in the MIDI editor to set English words to notes. Check their
-pronunciation against a voicebank, adjust glide and vibrato, then render a take.
+pronunciation against a voicebank. Open **Vocal Expression** to draw pitch curves,
+shift vowel formants, adjust breathiness and set vibrato on individual notes.
+Render to add a new audio track.
 **File → Import → Render Vocal** also accepts exact sample aliases and UST scores.
 See [Rendering a vocal](docs/vocal-rendering.md) for examples and limits.
 

@@ -69,6 +69,16 @@ impl Glide {
 pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: usize, lead: usize, glide: Glide) -> Result<Vec<f32>, String> {
     let vowel = input.get(fixed..).ok_or("fixed consonant exceeds the sample")?;
     let period = estimate_period(vowel, rate).ok_or("no stable vowel pitch after the fixed consonant")?;
+    // Resampling changes the spacing of vowel resonances. Re-space the
+    // resulting grains at the score pitch below, leaving the attack untouched.
+    let shifted;
+    let (vowel, period) = if note.tone.formant != 0. {
+        let from = (1000. * (f64::from(note.tone.formant) / 12.).exp2()).round() as u32;
+        shifted = soundcraft_dsp::offline::resample(&[vowel.to_vec()], from, 1000).pop().ok_or("could not shift vowel")?;
+        (shifted.as_slice(), period * 1000. / f64::from(from))
+    } else {
+        (vowel, period)
+    };
     // Widen the grain for downward transpositions so adjacent windows still meet.
     let hz = kamafeu_model::midi_to_freq(f64::from(note.pitch));
     let radius = period.max(f64::from(rate) / hz * 1.15).ceil() as usize;
@@ -96,7 +106,7 @@ pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: 
             output[out] += vowel[mark + i - radius] * weight;
             weights[out] += weight;
         }
-        let pitch = note.hz((center - lead as f64) * ms, duration) * glide.ratio(dest.saturating_sub(attack), sustain);
+        let pitch = note.hz((center - lead as f64) * ms, duration, progress, sustain as f64 * ms) * glide.ratio(dest.saturating_sub(attack), sustain);
         if !pitch.is_finite() || !(20.0..=6000.0).contains(&pitch) {
             return Err("vibrato outside the supported pitch range".into());
         }
@@ -110,5 +120,6 @@ pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: 
             *sample = input[i] * (1.0 - mix) + *sample * mix;
         }
     }
+    crate::expression::add_breath(&mut output[attack..], rate, note);
     Ok(output)
 }

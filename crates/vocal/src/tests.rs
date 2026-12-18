@@ -120,3 +120,66 @@ fn glide_bends_only_joined_notes_without_moving_the_beat_or_rests() {
     notes[1].start += 4800;
     assert_eq!(synth(&notes, 150), synth(&notes, 0));
 }
+
+fn expressive_take(settings: super::NoteExpression) -> Vec<f32> {
+    let mut notes = [Note::new("a".into(), 57, 0, 48000), Note::new("a".into(), 57, 48000, 96000)];
+    let mut expression = super::Expression::default();
+    expression.notes.insert(2, settings);
+    expression.apply(&mut notes).unwrap();
+    render(&notes, b"one.wav=a,0,20,0,0,0", RATE, 0, |_| {
+        let mut input = tone();
+        for (i, x) in input.iter_mut().enumerate() {
+            *x += 0.18 * (std::f32::consts::TAU * 1100. * i as f32 / RATE as f32).sin();
+        }
+        Ok(input)
+    })
+    .unwrap()
+    .samples
+}
+
+#[test]
+fn a_drawn_curve_bends_the_selected_vowel_and_custom_vibrato_waits_for_its_start() {
+    let dry = expressive_take(Default::default());
+    let curve = super::NoteExpression { pitch_cents: [-150, -150, -150, 0, 0, 0, 150, 150, 150], ..Default::default() };
+    let bent = expressive_take(curve);
+    let f = |x: &[f32], i| yin(&x[i..i + 2400], RATE as f32, 80., 400., 0.2).unwrap();
+    assert_eq!(dry[..48400], bent[..48400]);
+    assert!(f(&bent, 54000) < f(&dry, 54000) - 12.);
+    assert!(f(&bent, 87000) > f(&dry, 87000) + 12.);
+    assert!((f(&bent, 70000) - 220.).abs() < 2.);
+    let vib = |rate_hz| {
+        expressive_take(super::NoteExpression { vibrato: Some(super::NoteVibrato { depth_cents: 70, rate_hz, start_pct: 50 }), ..Default::default() })
+    };
+    let slow = vib(4.);
+    assert_eq!(slow[..71000], dry[..71000]);
+    assert!(f(&slow, 86000) > f(&dry, 86000) + 4.);
+    assert!(f(&slow, 86000) > f(&vib(6.), 86000) + 5.);
+}
+
+#[test]
+fn formant_moves_the_spectral_peak_with_stable_pitch_and_breath_is_repeatable() {
+    let take =
+        |formant, breathiness| expressive_take(super::NoteExpression { tone: Some(super::Tone { formant, breathiness }), ..Default::default() });
+    let dry = take(0., 0);
+    let bright = take(3.2, 0);
+    let dark = take(-3.8, 0);
+    let air = take(0., 65);
+    let partial = |x: &[f32], k: f64| {
+        let mut sum = (0., 0.);
+        for (i, s) in x[60000..84000].iter().enumerate() {
+            let (a, b) = (std::f64::consts::TAU * 220. * k * i as f64 / f64::from(RATE)).sin_cos();
+            sum.0 += a * f64::from(*s);
+            sum.1 += b * f64::from(*s);
+        }
+        sum.0.hypot(sum.1)
+    };
+    assert!(partial(&bright, 6.) > partial(&bright, 5.));
+    assert!(partial(&dark, 4.) > partial(&dark, 5.));
+    for x in [&bright, &dark, &air] {
+        assert_eq!(x.len(), dry.len());
+        assert_eq!(x[..48400], dry[..48400]);
+        assert!((yin(&x[64000..68096], RATE as f32, 80., 400., 0.2).unwrap() - 220.).abs() < 2.);
+    }
+    assert_eq!(take(0., 65), air);
+    assert!(partial(&air, 12.5) > partial(&dry, 12.5) + 0.1);
+}

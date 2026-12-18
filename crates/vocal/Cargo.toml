@@ -8,6 +8,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde.workspace = true
 soundcraft-dsp.workspace = true
 encoding_rs = "0.8"
 # Use the standalone libraries together at one revision, without the editor or its native runtime.

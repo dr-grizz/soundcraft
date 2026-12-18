@@ -22,9 +22,21 @@ English banks can provide space-separated phone names such as `hh ah` or `L OW`,
 
 ### Phrasing
 
-**Pitch glide** sets the nominal transition time between connected notes, up to 160 ms. A short note limits the bend so its central pitch stays clear. Rests and negative overlaps break the glide. Zero disables glides and the added overlap on unmarked joins. **Vibrato** sets the maximum depth in cents on sustained English vowels. It fades in after the attack. Zero keeps pitch steady outside glides.
+**Pitch glide** sets the nominal transition time between connected notes, up to 160 ms. A short note limits the bend so its central pitch stays clear. Rests and negative overlaps break the glide. Zero disables glides and the added overlap on unmarked joins. **Clip vibrato** sets the maximum depth in cents on sustained English vowels. It fades in after the attack. Zero turns off automatic vibrato. Manual curves and per-note overrides still apply.
 
 A consonant can start before the beat where there is room. MIDI uses the clip's visible notes, velocities and session tempo map. Playback-only transpose and delay are ignored. UST files retain their own vibrato.
+
+## Vocal Expression
+
+In **Lyrics…**, match the English syllables to the MIDI notes. Click a note number in the table or choose **Vocal Expression** and pick a note from the list. A dot marks each edited note. **Previous note** and **Next note** move through the phrase.
+
+- **Formant** shifts the vowel resonances by up to four semitones in either direction. Start around −1 for a darker sound or +1 for a brighter sound. The MIDI pitch stays the same.
+- **Breathiness** blends filtered noise into the vowel, following its volume. Try 10–15% first. **Override tone** gives the selected note its own formant and breathiness. Clear it to use the clip settings again.
+- **Pitch curve** spans the vowel from start to finish. Its nine points bend the melody by up to 200 cents either way. A semitone is 100 cents. Drag a point vertically, use the value field, or Tab to a point and press ↑ or ↓ for one cent. Hold Shift for ten cents. Double-click a point to zero it. **Scoop**, **Fall** and **Flat** replace the entire curve. The graph shows the manual bend. Glide and vibrato are added during rendering.
+- **Override vibrato** gives the note a depth from 0 to 100 cents, a rate from 2 to 10 Hz and a start from 0 to 95% of the vowel. Try 30 cents at 5.3 Hz starting 35% into a long last note. Zero depth turns off vibrato on this note even with clip vibrato turned up.
+- **Reset note** clears this note’s curve and both overrides. **Reset tone** clears only the clip formant and breathiness.
+
+**Apply expression** stores the edits with the lyrics without needing a voicebank. Save the session to keep the changes. **Render** commits the same edits and creates a new take. Mute the previous take before comparing. The edits follow note numbers in time order, so check their placement after adding, removing or reordering notes. Clearing the lyrics also removes the expression settings.
 
 ## Other inputs
 
@@ -52,10 +64,20 @@ soundcraft-cli run --in Song.scraft \
 
 Pass `lyrics` directly to `vocal.render` for a single undoable operation. Supply `overrides` as an array with one slot per syllable, using empty strings for automatic sounds. Call `vocal.preview` with just the clip ID to read its saved line. Render a UST with `{"ust":"song.ust","oto":"singer/oto.ini"}` or use `{"clip":2,"aliases":["la"],"oto":"singer/oto.ini"}` to repeat one sound. All render forms accept an optional `at` in session samples.
 
+To shape the third note of a clip that already has English lyrics, use
+
+```sh
+soundcraft-cli run --in Take.scraft \
+  --cmd 'vocal.lyrics={"clip":2,"expression":{"tone":{"formant":-0.7,"breathiness":10},"notes":{"3":{"pitch_cents":[-40,-12,0,4,0,0,0,-10,-32],"vibrato":{"depth_cents":30,"rate_hz":5.3,"start_pct":35}}}}}' \
+  --cmd 'vocal.preview={"clip":2}' --save Shaped.scraft
+```
+
+The optional `expression` object replaces the previous expression settings. Omit it to retain them, or supply `{}` to reset them. Note keys start at 1. Each note can also specify its own `tone` object. Use `vocal.preview` to read the settings before changing one note. The renderer accepts the same object on `vocal.render`.
+
 ## Current limits
 
 - One timing file per render. The first entry for a duplicate alias wins. Use relative WAV paths inside the bank folder.
-- Use steady, pitched samples with a clear vowel after the fixed consonant. Continuous pitch curves, prefix maps and automatic selection between multiple recorded pitches are outside this first version.
+- Use steady, pitched samples with a clear vowel after the fixed consonant. Expression controls apply to English MIDI lines. Sample alias and UST inputs keep their own rendering behavior. The renderer does not select among multiple recorded pitches or read prefix maps.
 - A take accepts up to 4,096 events, MIDI pitches 24–108, up to 30 seconds per note and 32 million output frames before preroll. At 48 kHz that is about 11 minutes.
 - Each take uses the source recording’s level. If the recording is quiet, adjust clip gain after rendering.
 

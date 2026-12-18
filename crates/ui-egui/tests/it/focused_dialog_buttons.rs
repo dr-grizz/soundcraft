@@ -378,3 +378,31 @@ fn lyrics_follow_the_editor_clip_and_can_be_applied_by_keyboard_without_a_bank()
     h.get_by_label("Hello");
     assert_eq!(h.state().engine.session().tracks.len(), 1);
 }
+
+#[test]
+fn a_keyboard_pitch_edit_and_vibrato_override_follow_only_the_chosen_note() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    let track = app.run("track.new", json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = app.run("midi.new_clip", json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    for start in [0, 960] {
+        app.run("midi.note_add", json!({"clip":clip,"start_ticks":start,"pitch":60,"length_ticks":960})).unwrap();
+    }
+    app.run("vocal.lyrics", json!({"clip":clip,"lyrics":"Hello"})).unwrap();
+    app.run("edit.select", json!({"tracks":[track],"clips":[clip]})).unwrap();
+    menus::invoke_menu(&mut app, "vocal.render", "Render Vocal");
+    let mut h = harness(app);
+    enter_on(&mut h, "Vocal Expression");
+    enter_on(&mut h, "Next note");
+    enter_on_widget(&mut h, Role::CheckBox, "Override vibrato");
+    h.get_by_role_and_label(Role::Slider, "Pitch point 3 of 9").focus();
+    h.run_steps(2);
+    h.key_press(Key::ArrowUp);
+    h.run_steps(3);
+    enter_on(&mut h, "Apply expression");
+    let line = h.state_mut().run("vocal.preview", json!({"clip":clip})).unwrap();
+    let notes = &line["expression"]["notes"];
+    assert!(notes.get("1").is_none());
+    assert!(notes["2"]["pitch_cents"][2].as_i64().unwrap() > 0);
+    assert!(notes["2"]["vibrato"]["rate_hz"].is_number());
+    assert_eq!(h.state().engine.session().tracks.len(), 1);
+}

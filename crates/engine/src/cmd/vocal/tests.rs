@@ -115,3 +115,45 @@ fn english_lyrics_are_editable_undoable_and_reusable_after_reopen() {
     reopened.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":""})).unwrap();
     assert!(reopened.execute("vocal.preview", &params).is_err());
 }
+
+#[test]
+fn expression_edits_validate_before_commit_and_round_trip_with_the_line() {
+    let mut e = Engine::default();
+    let track = e.execute("track.new", &json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = e.execute("midi.new_clip", &json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    e.execute("midi.note_add", &json!({"clip":clip,"start_ticks":0,"pitch":60,"length_ticks":960})).unwrap();
+    e.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":"one","vibrato_cents":24})).unwrap();
+    let before = e.session().to_json().unwrap();
+    for bad in [
+        json!({"tone":{"formant":5}}),
+        json!({"tone":{"breathiness":101}}),
+        json!({"notes":{"0":{}}}),
+        json!({"notes":{"2":{}}}),
+        json!({"notes":{"1":{"pitch_cents":[0,0]}}}),
+        json!({"notes":{"1":{"pitch_cents":[0,0,0,0,-201,0,0,0,0]}}}),
+        json!({"notes":{"1":{"vibrato":{"depth_cents":50,"rate_hz":0.,"start_pct":30}}}}),
+    ] {
+        assert!(e.execute("vocal.lyrics", &json!({"clip":clip,"expression":bad})).is_err());
+        assert_eq!(before, e.session().to_json().unwrap());
+    }
+    let edit = json!({"tone":{"formant":-1.5,"breathiness":12},"notes":{"1":{
+        "pitch_cents":[-70,-23,0,1,2,1,0,-10,-22],
+        "tone":{"formant":1.0,"breathiness":20},
+        "vibrato":{"depth_cents":32,"rate_hz":5.5,"start_pct":45}
+    }}});
+    e.execute("vocal.lyrics", &json!({"clip":clip,"expression":edit})).unwrap();
+    assert!(e.undo());
+    assert_eq!(before, e.session().to_json().unwrap());
+    assert!(e.redo());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sung.scraft");
+    e.execute("session.save_as", &json!({"path":path})).unwrap();
+    let mut reopened = Engine::default();
+    reopened.execute("session.open", &json!({"path":path})).unwrap();
+    let line = reopened.execute("vocal.preview", &json!({"clip":clip})).unwrap();
+    assert_eq!(line["lyrics"], "one");
+    assert_eq!(line["vibrato_cents"], 24);
+    assert_eq!(line["expression"], edit);
+    let oto = dir.path().join("oto.ini");
+    assert!(reopened.execute(ID, &json!({"clip":clip,"oto":oto,"aliases":["a"],"expression":edit})).is_err());
+}

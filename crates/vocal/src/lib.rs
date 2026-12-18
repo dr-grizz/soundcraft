@@ -2,6 +2,8 @@
 //! rate, owns file access, and publishes only fully rendered takes.
 mod bank;
 mod english;
+mod expression;
+pub use expression::{Expression, NoteExpression, NoteVibrato, Tone};
 mod phones;
 pub use english::{Syllable, pronounce};
 pub use phones::{Articulation, resolve_english};

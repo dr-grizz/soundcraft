@@ -1052,7 +1052,7 @@ fn dispatch_action(app: &mut SoundApp, cmd: &str, params: Value) {
         "file.import_audio" => crate::import::start(app, params),
         "vocal.render" => crate::import::start_vocal(app, params),
         _ => match run_then(app, cmd, params) {
-            Ok(_) if cmd == "vocal.lyrics" => app.ui.status = crate::localization::text("Updated clip lyrics").into(),
+            Ok(_) if cmd == "vocal.lyrics" => app.ui.status = crate::localization::text("Updated lyrics and vocal expression").into(),
             Ok(v) if cmd == "file.export_clips" => {
                 app.ui.status = crate::localized_format!("Exported {} clip(s) to {}", v["written"], v["dir"].as_str().unwrap_or_default());
             }

@@ -4,9 +4,11 @@
 use super::{CommandSpec, Engine, MAX_NOTES, Note, Result, Value, always, bad, clip_id, cmd, io, json};
 use serde::{Deserialize, Serialize};
 use soundcraft_model::{ClipContent, ClipId, Session};
-use soundcraft_vocal::{DEFAULT_GLIDE_MS, Syllable, pronounce, resolve_english};
+use soundcraft_vocal::{DEFAULT_GLIDE_MS, Expression, Syllable, pronounce, resolve_english};
 use std::path::Path;
 
+// Worst case includes all 4096 note curves, both overrides and escaped aliases.
+const MAX_LINE_BYTES: usize = 2 * 1024 * 1024;
 const EDIT: &str = "vocal.lyrics";
 const PREVIEW: &str = "vocal.preview";
 
@@ -17,11 +19,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Edit Lyrics",
             [],
             None,
-            "{clip, lyrics, overrides?: [alias or empty string per note], transition_ms?: 0..160, vibrato_cents?: 0..60}. Save a line on a MIDI clip. An empty line clears it.",
+            "{clip, lyrics?, overrides?: [alias or empty string per note], transition_ms?: 0..160, vibrato_cents?: 0..60, expression?: {tone?, notes?}}. Save a MIDI line or update its controls. Notes use one-based keys, nine pitch_cents points, optional tone {formant, breathiness} and vibrato {depth_cents, rate_hz, start_pct}. Empty lyrics clear the line.",
             always,
             edit
         ),
-        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?}. Inspect English syllables against MIDI notes without rendering. With oto, report available samples, approximations and missing aliases.",always,preview),
+        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?}. Inspect English syllables against MIDI notes without rendering. With oto, report available samples, approximations and missing aliases.",always,preview),
     ]
 }
 
@@ -33,6 +35,8 @@ pub struct Lyrics {
     pub transition_ms: u32,
     #[serde(default)]
     pub vibrato_cents: u32,
+    #[serde(default)]
+    pub expression: Expression,
 }
 
 fn key(clip: ClipId) -> String {
@@ -42,7 +46,7 @@ fn key(clip: ClipId) -> String {
 pub fn saved_lyrics(session: &Session, clip: ClipId) -> Option<Lyrics> {
     let k = key(clip);
     let raw = session.edit.flags.range(k.clone()..).next()?.strip_prefix(&k)?;
-    if raw.len() > 262144 {
+    if raw.len() > MAX_LINE_BYTES {
         return None;
     }
     let data: Lyrics = serde_json::from_str(raw).ok()?;
@@ -68,7 +72,7 @@ impl Lyrics {
         {
             return Err(bad(EDIT, "Use up to 32 KiB of lyrics, 64 KiB of overrides and 160 ms of transition"));
         }
-        Ok(())
+        self.expression.validate(MAX_NOTES).map_err(|e| bad(EDIT, e))
     }
 
     pub(super) fn read(p: &Value, saved: Option<&Self>) -> Result<Self> {
@@ -76,8 +80,9 @@ impl Lyrics {
             Self {
                 lyrics: value.as_str().ok_or_else(|| bad(EDIT, "expected English lyrics"))?.trim().to_string(),
                 overrides: Vec::new(),
-                transition_ms: DEFAULT_GLIDE_MS,
-                vibrato_cents: 18,
+                transition_ms: saved.map_or(DEFAULT_GLIDE_MS, |s| s.transition_ms),
+                vibrato_cents: saved.map_or(18, |s| s.vibrato_cents),
+                expression: saved.map(|s| s.expression.clone()).unwrap_or_default(),
             }
         } else {
             saved.cloned().ok_or_else(|| bad(EDIT, "enter lyrics or provide sample aliases"))?
@@ -86,6 +91,9 @@ impl Lyrics {
         if let Some(depth) = p.get("vibrato_cents") {
             line.vibrato_cents =
                 depth.as_u64().filter(|n| *n <= 60).ok_or_else(|| bad(EDIT, "vibrato_cents must be an integer from 0 to 60"))? as u32;
+        }
+        if let Some(data) = p.get("expression") {
+            line.expression = serde_json::from_value(data.clone()).map_err(|err| bad(EDIT, format!("Invalid expression: {err}")))?;
         }
         if let Some(raw) = p.get("overrides") {
             let list = raw.as_array().filter(|a| a.len() <= MAX_NOTES).ok_or_else(|| bad(EDIT, "expected one override slot per syllable"))?;
@@ -107,6 +115,7 @@ impl Lyrics {
     }
 
     fn matched(&self, count: usize) -> Result<Vec<Syllable>> {
+        self.expression.validate(count).map_err(|e| bad(EDIT, e))?;
         let parts = self.split()?;
         if parts.len() != count {
             return Err(bad(EDIT, format!("{} syllables for {count} notes. Match the counts or use + to extend a vowel.", parts.len())));
@@ -125,13 +134,14 @@ impl Lyrics {
             note.articulation = Some(sound);
             note.set_singing_vibrato(rate, self.vibrato_cents);
         }
+        self.expression.apply(notes).map_err(|e| bad(super::ID, e))?;
         Ok(approximate)
     }
 
     pub(super) fn store(&self, e: &mut Engine, id: ClipId) -> Result<()> {
         let prefix = key(id);
         let value = serde_json::to_string(self).map_err(|err| bad(EDIT, err.to_string()))?;
-        if value.len() > 262144 {
+        if value.len() > MAX_LINE_BYTES {
             return Err(bad(EDIT, "encoded lyric line too long"));
         }
         let flags = &mut e.session_mut().edit.flags;
@@ -145,7 +155,7 @@ impl Lyrics {
 
 fn edit(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, EDIT)?;
-    let line = Lyrics::read(p, None)?;
+    let line = Lyrics::read(p, saved_lyrics(e.session(), id).as_ref())?;
     if line.lyrics.is_empty() {
         if !e.session().find_clip(id).is_some_and(|(_, c)| matches!(c.content, ClipContent::Midi { .. })) {
             return Err(bad(EDIT, "expected a MIDI clip"));
@@ -163,6 +173,7 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, PREVIEW)?;
     let (notes, _) = super::vocal_notes(e.session(), id)?;
     let line = Lyrics::read(p, saved_lyrics(e.session(), id).as_ref())?;
+    line.expression.validate(notes.len()).map_err(|err| bad(PREVIEW, err))?;
     let parts = line.split()?;
     let mut rows: Vec<_> = parts
         .iter()
@@ -195,5 +206,5 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
         }
     }
     Ok(json!({"clip":id,"notes":notes.len(),"matches":notes.len()==parts.len(),"syllables":rows,"lyrics":line.lyrics,
-        "overrides":line.overrides,"transition_ms":line.transition_ms,"vibrato_cents":line.vibrato_cents,"missing":missing,"approximated":approximated}))
+        "overrides":line.overrides,"expression":line.expression,"transition_ms":line.transition_ms,"vibrato_cents":line.vibrato_cents,"missing":missing,"approximated":approximated}))
 }

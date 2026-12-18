@@ -8,7 +8,7 @@ use craft_audio::{AudioBuffer, DecodeOptions};
 pub use lyrics::{Lyrics, saved_lyrics};
 use serde_json::{Value, json};
 use soundcraft_model::{ClipContent, ClipId, FileFormat, Session, SourceAudio};
-pub use soundcraft_vocal::{DEFAULT_GLIDE_MS, Syllable, pronounce};
+pub use soundcraft_vocal::{DEFAULT_GLIDE_MS, Expression, NoteExpression, NoteVibrato, Syllable, Tone, pronounce};
 use soundcraft_vocal::{MAX_NOTES, Note};
 use std::path::Path;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub fn specs() -> Vec<CommandSpec> {
         "Render Vocal...",
         ["File", "Import"],
         None,
-        "{oto, ust} or {oto, clip, lyrics?, overrides?, vibrato_cents?} or {oto, clip, aliases: [string]}. Render a UST, English line or exact aliases. Defaults to saved lyrics. Optional at and transition_ms (0..160). English lines are saved with the take.",
+        "{oto, ust} or {oto, clip, lyrics?, overrides?, vibrato_cents?, expression?} or {oto, clip, aliases: [string]}. Render a UST, English line or exact aliases. Defaults to saved lyrics. Optional at and transition_ms (0..160). English lines are saved with the take.",
         always,
         render
     ));
@@ -139,7 +139,7 @@ pub fn vocal_request(e: &Engine, p: &Value) -> Result<VocalRequest> {
     let oto = str_param(p, "oto").ok_or_else(|| bad(ID, "expected an oto.ini path"))?;
     crate::file_access::check_read(oto).map_err(EngineError::Io)?;
     let mut line = None;
-    let english = p.get("lyrics").is_some() || p.get("overrides").is_some() || p.get("vibrato_cents").is_some();
+    let english = p.get("lyrics").is_some() || p.get("overrides").is_some() || p.get("vibrato_cents").is_some() || p.get("expression").is_some();
     let (score, origin) = match (p.get("ust"), p.get("clip")) {
         (Some(Value::String(path)), None) if !english && p.get("aliases").is_none() => {
             crate::file_access::check_read(path).map_err(EngineError::Io)?;

@@ -13,6 +13,8 @@ pub struct Note {
     pub end: usize,
     pub gain: f64,
     pub articulation: Option<crate::Articulation>,
+    pub(crate) tone: crate::Tone,
+    pub(crate) expression: crate::NoteExpression,
     pub(crate) vibrato: VibratoParam,
     pub(crate) lead: Option<f64>,
     pub(crate) overlap: Option<f64>,
@@ -20,7 +22,19 @@ pub struct Note {
 
 impl Note {
     pub fn new(alias: String, pitch: u8, start: usize, end: usize) -> Self {
-        Self { alias, pitch, start, end, gain: 1.0, articulation: None, vibrato: VibratoParam::default(), lead: None, overlap: None }
+        Self {
+            alias,
+            pitch,
+            start,
+            end,
+            gain: 1.0,
+            articulation: None,
+            tone: crate::Tone::default(),
+            expression: crate::NoteExpression::default(),
+            vibrato: VibratoParam::default(),
+            lead: None,
+            overlap: None,
+        }
     }
 
     /// Ease into vibrato after the vowel settles. A short passing note stays straight.
@@ -32,8 +46,14 @@ impl Note {
         self.vibrato.depth_cents = f64::from(depth.min(60)) * ((ms - 320.0) / 240.0).clamp(0.0, 1.0);
     }
 
-    pub(crate) fn hz(&self, ms: f64, duration: f64) -> f64 {
-        let cents = self.vibrato.pitch_offset_cents_at(ms, duration);
+    pub(crate) fn hz(&self, ms: f64, duration: f64, progress: f64, sustain_ms: f64) -> f64 {
+        // The custom curve and vibrato span the voiced portion only, even on
+        // syllables with long consonants. Keep score and automatic timing intact.
+        let modulation = match self.expression.vibrato {
+            Some(v) => v.offset_at(progress, sustain_ms),
+            None => self.vibrato.pitch_offset_cents_at(ms, duration),
+        };
+        let cents = self.expression.pitch_at(progress) + modulation;
         midi_to_freq(f64::from(self.pitch) + cents / 100.0)
     }
 }
