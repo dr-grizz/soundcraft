@@ -20,6 +20,37 @@ To replace the sound of just one note, enter an exact sample name in **Override*
 
 English banks can provide space-separated phone names such as `hh ah` or `L OW`, separate vowel and consonant samples, and closing pairs such as `ay s`. A simple bank with `ma`, `mi`, `mu` and similar names uses approximate vowels and short consonant attacks. It may sound accented. Missing required samples stop the render and identify the affected note. This is a single-file sample selector with a limited set of alias patterns.
 
+### Recorded pitches and dynamics
+
+If your build includes Studio English, choose **Use Studio English** above the bank path. Otherwise select its `oto.ini` with **Browse bank…**. For [instructions to build the bank](../packaging/voicebanks/studio-english/README.md), see the offline preparation tool. The recordings come from [wik_wav’s singing corpus](https://huggingface.co/datasets/wik-wav/lem-singing-corpus), adapted under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep the credits with the audio.
+
+In the MIDI editor, change the velocity of individual notes to shape a phrase. Choose **Check voicebank** to see the recorded pitch and velocity of the main sample in **Layer**. For example, a note at velocity 90 selects the 88 layer. The score sets the final pitch. To hear a change, mute the old take and render again.
+
+| MIDI velocity | Studio English layer | Recorded sample selection |
+|---|---|---|
+| 1–72 | Soft | 56 |
+| 73–100 | Medium | 88 |
+| 101–127 | Strong | 112 |
+
+The bank spans nine recorded pitches, MIDI 45 to 69 (110–440 Hz). Each available sustained sound at a given pitch has three different sung samples. Relative loudness and spectral balance determine the layers. They are estimates of vocal effort from one singer’s different vocal colors. Short consonants and releases have a single layer at each available pitch. Very short notes and pitches outside the recorded range can sound less natural.
+
+#### Making a layered timing file
+
+A `#soundcraft-layer` comment starts a group of ordinary timing entries. Its two numbers are the recorded MIDI pitch (0–127) and velocity (1–127). The group continues up to the next directive or end of file.
+
+```text
+#soundcraft-layer=57,56
+57/Soft/unit_l_aa.wav=l aa,0,85,0,67,20
+#soundcraft-layer=57,112
+57/Strong/unit_l_aa.wav=l aa,0,95,0,77,22
+#soundcraft-layer=61,88
+61/Medium/unit_l_aa.wav=l aa,0,93,0,75,21
+```
+
+For each alias, the closest recorded pitch wins, followed by the closest velocity. Remaining ties favor lower pitch then lower velocity. The same rule applies independently to each consonant, so a sparse bank can choose a nearby recording. Velocity still affects volume. For UST, rounded intensity selects the layer up to 127 and the original intensity controls volume.
+
+With a layered voicebank, `vocal.preview` reports the input `velocity`, main `layer` and one `sample_layers` entry per item in `samples`. An untagged sample has no layer. Use at most 128 recordings per alias. Two entries with the same alias and layer are an error.
+
 ### Phrasing
 
 **Pitch glide** sets the nominal transition time between connected notes, up to 160 ms. A short note limits the bend so its central pitch stays clear. Rests and negative overlaps break the glide. Zero disables glides and the added overlap on unmarked joins. **Clip vibrato** sets the maximum depth in cents on sustained English vowels. It fades in after the attack. Zero turns off automatic vibrato. Manual curves and per-note overrides still apply.
@@ -76,8 +107,8 @@ The optional `expression` object replaces the previous expression settings. Omit
 
 ## Current limits
 
-- One timing file per render. The first entry for a duplicate alias wins. Use relative WAV paths inside the bank folder.
-- Use steady, pitched samples with a clear vowel after the fixed consonant. Expression controls apply to English MIDI lines. Sample alias and UST inputs keep their own rendering behavior. The renderer does not select among multiple recorded pitches or read prefix maps.
+- One timing file per render. For untagged aliases, the first duplicate wins. Tagged recordings take priority. Use relative WAV paths inside the bank folder.
+- Use steady, pitched samples with a clear vowel after the fixed consonant. Expression controls apply to English MIDI lines. Sample alias and UST inputs keep their own rendering behavior. Use layer directives for multiple pitches. Prefix maps are unsupported.
 - A take accepts up to 4,096 events, MIDI pitches 24–108, up to 30 seconds per note and 32 million output frames before preroll. At 48 kHz that is about 11 minutes.
 - Each take uses the source recording’s level. If the recording is quiet, adjust clip gain after rendering.
 

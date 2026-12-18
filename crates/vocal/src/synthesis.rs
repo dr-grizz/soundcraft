@@ -6,14 +6,19 @@ use soundcraft_dsp::pitch_detect::yin;
 use std::f64::consts::PI;
 
 /// Limit YIN's quadratic work even on high-rate sessions. Average before decimation.
-fn estimate_period(vowel: &[f32], rate: u32) -> Option<f64> {
+fn estimate_period(vowel: &[f32], rate: u32, layer: Option<crate::Layer>) -> Option<f64> {
     let stride = (rate / 12000).max(1) as usize;
     let width = vowel.len().min(rate as usize / 16);
     let mut estimates = Vec::new();
+    // A strong upper harmonic can cross the YIN threshold before the
+    // fundamental. Use the recording's register even when transposing it.
+    let root = layer.map(|l| kamafeu_model::midi_to_freq(f64::from(l.pitch)) as f32);
     for fraction in 1..=3 {
         let start = (vowel.len() - width) * fraction / 4;
         let frame: Vec<f32> = vowel[start..start + width].chunks_exact(stride).map(|chunk| chunk.iter().sum::<f32>() / stride as f32).collect();
-        if let Some(frequency) = yin(&frame, rate as f32 / stride as f32, 60., 1100., 0.2) {
+        let sr = rate as f32 / stride as f32;
+        let estimate = root.and_then(|hz| yin(&frame, sr, hz * 0.84, hz * 1.16, 0.30)).or_else(|| yin(&frame, sr, 60., 1100., 0.2));
+        if let Some(frequency) = estimate {
             estimates.push(f64::from(rate) / f64::from(frequency));
         }
         if width == vowel.len() {
@@ -22,6 +27,20 @@ fn estimate_period(vowel: &[f32], rate: u32) -> Option<f64> {
     }
     estimates.sort_by(f64::total_cmp);
     estimates.get(estimates.len() / 2).copied()
+}
+
+#[cfg(test)]
+#[test]
+fn recorded_pitch_guides_period_detection_when_a_harmonic_dominates() {
+    let vowel: Vec<f32> = (0..6000)
+        .map(|i| {
+            let phase = std::f32::consts::TAU * 220. * i as f32 / 48000.;
+            0.1 * phase.sin() + 0.6 * (2. * phase).sin()
+        })
+        .collect();
+    let root = crate::Layer { pitch: 57, velocity: 88 };
+    let period = estimate_period(&vowel, 48000, Some(root)).unwrap();
+    assert!((48000. / period - 220.).abs() < 2.);
 }
 
 /// Anchor the first grain to a peak and follow small changes in period. A single
@@ -66,9 +85,18 @@ impl Glide {
     }
 }
 
-pub(crate) fn sing(input: &[f32], fixed: usize, rate: u32, note: &Note, length: usize, lead: usize, glide: Glide) -> Result<Vec<f32>, String> {
+pub(crate) fn sing(
+    input: &[f32],
+    entry: &crate::Entry,
+    rate: u32,
+    note: &Note,
+    length: usize,
+    lead: usize,
+    glide: Glide,
+) -> Result<Vec<f32>, String> {
+    let fixed = crate::frames(entry.fixed, rate);
     let vowel = input.get(fixed..).ok_or("fixed consonant exceeds the sample")?;
-    let period = estimate_period(vowel, rate).ok_or("no stable vowel pitch after the fixed consonant")?;
+    let period = estimate_period(vowel, rate, entry.layer).ok_or("no stable vowel pitch after the fixed consonant")?;
     // Resampling changes the spacing of vowel resonances. Re-space the
     // resulting grains at the score pitch below, leaving the attack untouched.
     let shifted;

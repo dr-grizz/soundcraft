@@ -8,6 +8,63 @@ fn tone() -> Vec<f32> {
 }
 
 #[test]
+fn layered_banks_select_the_closest_register_then_effort_and_use_its_timing() {
+    let oto = b"#soundcraft-layer=57,112\nstrong.wav=aa,0,20,0,20,5\n\
+                #soundcraft-layer=57,56\nsoft.wav=aa,0,50,0,50,12\n\
+                #soundcraft-layer=61,112\nhigh.wav=aa,0,30,0,30,7";
+    let bank = super::Voicebank::parse(oto).unwrap();
+    let mut note = Note::new("aa".into(), 58, 0, 20000);
+    note.velocity = 84;
+    note.gain = 2.0;
+    assert_eq!(bank.layer("aa", &note), Some(super::Layer { pitch: 57, velocity: 56 }));
+    let take = render(std::slice::from_ref(&note), oto, RATE, 4800, |file| {
+        assert_eq!(file, "soft.wav");
+        Ok(tone())
+    })
+    .unwrap();
+    assert_eq!(take.preroll, 2400);
+    note.velocity = 85;
+    assert_eq!(bank.layer("aa", &note).unwrap().velocity, 112);
+    note.pitch = 60;
+    note.velocity = 56;
+    assert_eq!(bank.layer("aa", &note).unwrap().pitch, 61);
+}
+
+#[test]
+fn classic_duplicates_keep_the_first_take_but_layer_tags_must_be_unambiguous() {
+    let duplicate = "first.wav=a,0,0,0,0,0\nother.wav=a,0,0,0,0,0";
+    render(&[Note::new("a".into(), 57, 0, 20000)], duplicate.as_bytes(), RATE, 0, |file| {
+        assert_eq!(file, "first.wav");
+        Ok(tone())
+    })
+    .unwrap();
+    for tag in ["", "60", "128,88", "60,0", "60,128", "60,88,112"] {
+        let oto = format!("#soundcraft-layer={tag}\nvoice.wav=a,0,0,0,0,0");
+        assert!(super::Voicebank::parse(oto.as_bytes()).is_err());
+    }
+    assert!(super::Voicebank::parse(format!("#soundcraft-layer=57,88\n{duplicate}").as_bytes()).is_err());
+}
+
+#[test]
+fn ust_intensity_selects_a_layer_without_capping_gain_at_midi_velocity() {
+    let ust = b"[#SETTING]\nTempo=120\n[#0000]\nLyric=a\nLength=480\nNoteNum=60\nIntensity=160\n[#TRACKEND]\n";
+    let notes = read_ust(ust, RATE).unwrap();
+    assert_eq!(notes[0].velocity, 127);
+    assert!((notes[0].gain - 1.6).abs() < 1e-6);
+}
+
+#[test]
+fn a_layered_sung_phrase_releases_into_silence_but_sustains_into_the_next_note() {
+    let bank = b"#soundcraft-layer=57,88\nvowel.wav=aa,0,0,0,0,0";
+    let mut first = Note::new("aa".into(), 57, 0, 24000);
+    first.articulation = Some(super::Articulation { alias: "aa".into(), ..Default::default() });
+    let second = Note { start: 24000, end: 48000, ..first.clone() };
+    let take = render(&[first, second], bank, RATE, 0, |_| Ok(tone())).unwrap();
+    let power = |end: usize| take.samples[end - 1800..end - 400].iter().map(|v| v * v).sum::<f32>();
+    assert!(power(24000) > 3. * power(48000));
+}
+
+#[test]
 fn the_score_drives_pitch_and_silence_with_one_decode_per_file() {
     let ust = b"[#SETTING]\nTempo=120\n[#0000]\nLyric=a\nLength=480\nNoteNum=60\n[#0001]\nLyric=R\nLength=240\n[#0002]\nLyric=i\nLength=480\nNoteNum=64\n[#TRACKEND]\n";
     let notes = read_ust(ust, RATE).unwrap();

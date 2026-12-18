@@ -16,13 +16,13 @@ the SoundCraft contributors) is listed under Files below.
 ## Audio
 
 The demo session's audio (drums, bass, pad) and its MIDI parts are synthesised in code in
-`crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). No sample files
-are bundled.
+`crates/engine/src/demo.rs` by the SoundCraft contributors (MIT OR Apache-2.0). The demo session uses no bundled samples.
 
 ## Singing synthesis
 
 | Component | Source | License |
 |---|---|---|
+| Optional Studio English voicebank | [wik_wav, singing corpus v1.1.0](https://huggingface.co/datasets/wik-wav/lem-singing-corpus/tree/b0abb62885d662d718af017afff75cea94f4fff8), English recordings and annotations cut, layered, faded, level adjusted and resampled by the [offline builder](packaging/voicebanks/studio-english/README.md) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), see `Studio English/Credits.txt`, `LICENSE` and `Sources.tsv` in the generated bank |
 | UST reader, score model, Andromeda envelopes and Galapagos dependency | [Kamafeu Contributors, 4.0.0 workspace](https://github.com/studiopomar/kamafeu/tree/b2d8d11b023ef26bcf22db0e7489bd5716193500), unmodified Rust library dependencies | MIT |
 | `crates/vocal/data/cmudict.dict.gz` | [CMU Pronouncing Dictionary, Carnegie Mellon University, 74790861](https://github.com/cmusphinx/cmudict/tree/74790861f652b15e4ac49015a90074ad62a27690), original data compressed with gzip, indexed at build time | BSD-2-Clause, see `crates/vocal/data/LICENSE` |
 | Dictionary decompression during build | [flate2 1.1.10, Alex Crichton and contributors](https://crates.io/crates/flate2/1.1.10) | MIT |

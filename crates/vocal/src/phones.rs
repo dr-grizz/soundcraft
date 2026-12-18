@@ -1,9 +1,7 @@
 //! Resolve a syllable once for both the editor preview and the renderer.
 //! English aliases use CMU phone names. Simple consonant-vowel banks
 //! approximate the vowel inventory and supply short recorded consonants.
-use super::{Syllable, bank};
-use bank::Entry;
-use std::collections::HashMap;
+use super::{Syllable, Voicebank as Bank};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Piece {
@@ -24,8 +22,6 @@ impl Articulation {
         self.before.iter().map(|p| p.alias.as_str()).chain([self.alias.as_str()]).chain(self.after.iter().map(|p| p.alias.as_str())).collect()
     }
 }
-
-type Bank = HashMap<String, Entry>;
 
 fn consonant(p: &str) -> String {
     match p {
@@ -68,7 +64,7 @@ fn consonant_sample(bank: &Bank, phone: &str, context: &str, approx: &mut bool) 
     }
     for v in ["a", "e", "i", "o", "u"] {
         let alias = format!("{c}{v}");
-        if bank.get(&alias).is_some_and(|e| e.fixed > 0. || e.lead > 0.) {
+        if bank.has_attack(&alias) {
             return Ok(Piece { alias, attack_only: true });
         }
     }
@@ -127,9 +123,14 @@ fn resolve(bank: &Bank, s: &Syllable, manual: &str) -> Result<Articulation, Stri
 
 /// Missing samples are reported per note so a singer can be corrected in one pass.
 pub fn resolve_english(oto: &[u8], syllables: &[Syllable], overrides: &[String]) -> Result<Vec<Result<Articulation, String>>, String> {
-    if syllables.len() > crate::MAX_NOTES || (!overrides.is_empty() && overrides.len() != syllables.len()) {
-        return Err("Expected one override slot per syllable".into());
+    Bank::parse(oto)?.resolve_english(syllables, overrides)
+}
+
+impl Bank {
+    pub fn resolve_english(&self, syllables: &[Syllable], overrides: &[String]) -> Result<Vec<Result<Articulation, String>>, String> {
+        if syllables.len() > crate::MAX_NOTES || (!overrides.is_empty() && overrides.len() != syllables.len()) {
+            return Err("Expected one override slot per syllable".into());
+        }
+        Ok(syllables.iter().enumerate().map(|(i, s)| resolve(self, s, overrides.get(i).map_or("", String::as_str))).collect())
     }
-    let bank = bank::parse(oto)?;
-    Ok(syllables.iter().enumerate().map(|(i, s)| resolve(&bank, s, overrides.get(i).map_or("", String::as_str))).collect())
 }

@@ -12,6 +12,8 @@ pub struct Note {
     pub start: usize,
     pub end: usize,
     pub gain: f64,
+    /// Original MIDI velocity or UST intensity, independent of output gain.
+    pub velocity: u8,
     pub articulation: Option<crate::Articulation>,
     pub(crate) tone: crate::Tone,
     pub(crate) expression: crate::NoteExpression,
@@ -28,6 +30,7 @@ impl Note {
             start,
             end,
             gain: 1.0,
+            velocity: 100,
             articulation: None,
             tone: crate::Tone::default(),
             expression: crate::NoteExpression::default(),
@@ -135,6 +138,7 @@ pub fn read_ust(bytes: &[u8], rate: u32) -> Result<Vec<Note>, String> {
         let end = frames(input.position_ms + input.duration_ms);
         let mut note = Note::new(input.lyric.clone(), input.midi_key(), start, end);
         note.gain = input.expressions.volume / 100.0;
+        note.velocity = input.expressions.volume.round().clamp(0., 127.) as u8;
         note.lead = input.expressions.preutter_override_ms;
         note.overlap = input.expressions.overlap_override_ms;
         note.vibrato = input.vibrato.clone();

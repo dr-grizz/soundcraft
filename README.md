@@ -184,7 +184,9 @@ field you click. A new row starts with its count focused and selected; Enter cre
 Open **Lyrics…** in the MIDI editor to set English words to notes. Check their
 pronunciation against a voicebank. Open **Vocal Expression** to draw pitch curves,
 shift vowel formants, adjust breathiness and set vibrato on individual notes.
-Render to add a new audio track.
+With the optional [Studio English voicebank](packaging/voicebanks/studio-english/README.md),
+note pitch and velocity choose among sung recordings. Check the selected
+layers in the lyrics editor, then render to add a new audio track.
 **File → Import → Render Vocal** also accepts exact sample aliases and UST scores.
 See [Rendering a vocal](docs/vocal-rendering.md) for examples and limits.
 

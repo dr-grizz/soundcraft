@@ -1,0 +1,22 @@
+Studio English • SoundCraft singing samples
+
+Singing recordings and annotations by wik_wav, 2026.
+Source work “Lem the Shapeshifter — singing corpus”, version 1.1.0
+https://huggingface.co/datasets/wik-wav/lem-singing-corpus
+Revision b0abb62885d662d718af017afff75cea94f4fff8
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+See the original LICENSE for the data terms in Part 1. No character or
+identity rights are included. The performer has not endorsed this adaptation.
+
+Changes for Studio English include selecting human English recordings,
+cutting voiced sounds and consonants, measuring pitch, level and brightness,
+grouping takes into velocity layers, trimming, fading, level matching and
+resampling to 48 kHz. Sources.tsv lists the original take and frame range
+for every sample. Only the organic training split was used.
+
+The soft, medium and strong labels describe relative levels and tone within
+a pitch and phoneme. The singer recorded three vocal colors. These dynamics
+are inferred from the audio. The short releases use one layer per available
+pitch. When sharing adapted audio, retain credit to wik_wav, the source
+and license links, and describe your changes.

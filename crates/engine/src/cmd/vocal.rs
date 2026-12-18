@@ -55,6 +55,7 @@ pub fn vocal_notes(session: &Session, id: ClipId) -> Result<(Vec<Note>, i64)> {
         }
         let mut note = Note::new(String::new(), n.pitch, start, end);
         note.gain = f64::from(n.velocity) / 100.0;
+        note.velocity = n.velocity;
         notes.push(note);
     }
     if notes.is_empty() {

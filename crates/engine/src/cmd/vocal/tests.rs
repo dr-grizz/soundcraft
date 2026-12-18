@@ -71,6 +71,34 @@ fn a_voicebank_cannot_follow_sample_links_outside_its_directory() {
 }
 
 #[test]
+fn preview_and_audio_agree_on_the_sung_note_and_its_release_after_velocity_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let oto = dir.path().join("oto.ini");
+    fs::write(
+        &oto,
+        "#soundcraft-layer=45,112\nlow.wav=g aa,0,0,0,0,0\nlow_d.wav=aa d,0,0,0,0,0\n\
+        #soundcraft-layer=57,56\nquiet.wav=g aa,0,0,0,0,0\n\
+        #soundcraft-layer=57,88\nrelease.wav=aa d,0,0,0,0,0\n\
+        #soundcraft-layer=57,112\nloud.wav=g aa,0,0,0,0,0",
+    )
+    .unwrap();
+    write_sample(&dir.path().join("loud.wav"));
+    write_sample(&dir.path().join("release.wav"));
+    let mut e = Engine::default();
+    let track = e.execute("track.new", &json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = e.execute("midi.new_clip", &json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    e.execute("midi.note_add", &json!({"clip":clip,"start_ticks":0,"pitch":56,"velocity":50,"length_ticks":960})).unwrap();
+    let params = json!({"clip":clip,"lyrics":"[G AA D]","oto":oto});
+    let first = e.execute("vocal.preview", &params).unwrap();
+    assert_eq!(first["syllables"][0]["layer"], json!({"pitch":57,"velocity":56}));
+    e.execute("midi.note_edit", &json!({"clip":clip,"index":0,"velocity":110})).unwrap();
+    let next = e.execute("vocal.preview", &params).unwrap();
+    assert_eq!(next["syllables"][0]["velocity"], 110);
+    assert_eq!(next["syllables"][0]["sample_layers"], json!([{"pitch":57,"velocity":112},{"pitch":57,"velocity":88}]));
+    assert_eq!(e.execute(ID, &params).unwrap()["notes"], 1);
+}
+
+#[test]
 fn english_lyrics_are_editable_undoable_and_reusable_after_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let oto = dir.path().join("oto.ini");

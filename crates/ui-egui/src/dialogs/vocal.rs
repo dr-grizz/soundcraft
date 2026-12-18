@@ -26,6 +26,7 @@ impl Input {
 pub struct VocalForm {
     ust: String,
     oto: String,
+    studio_bank: Option<String>,
     at: Samples,
     midi: Option<(ClipId, String)>,
     mode: Input,
@@ -77,6 +78,7 @@ impl VocalForm {
         Self {
             ust: String::new(),
             oto: bank.to_owned(),
+            studio_bank: studio_bank(),
             at: s.edit.selection.start,
             midi,
             mode,
@@ -163,14 +165,20 @@ impl VocalForm {
     fn rows(&mut self, ui: &mut egui::Ui) {
         let (Ok(parts), Ok(notes)) = (&self.parts, &self.notes) else { return };
         let height = ui.text_style_height(&egui::TextStyle::Body).max(22.) + 4.;
-        let width = (ui.available_width() - 48.).max(260.);
+        let rows = self.checked.as_ref().and_then(|v| v.as_ref().ok()).and_then(|v| v["syllables"].as_array());
+        let layered = rows.is_some_and(|rows| rows.iter().any(|row| row["layer"].is_object()));
+        let width = (ui.available_width() - if layered { 56. } else { 48. }).max(260.);
+        let (word, sounds, edit, samples) = if layered { (0.17, 0.19, 0.15, 0.20) } else { (0.24, 0.25, 0.18, 0.19) };
         let mut dirty = false;
         let cell = |ui: &mut egui::Ui, share: f32, label: &str| {
-            ui.add_sized([width * share, height], egui::Label::new(label).truncate().halign(egui::Align::Min));
+            ui.add_sized([width * share, height], egui::Label::new(label).truncate().halign(egui::Align::Min))
         };
         ui.horizontal(|ui| {
-            for (name, share) in [("Note", 0.14), ("Word", 0.24), ("Sounds", 0.25), ("Override", 0.18), ("Samples", 0.19)] {
+            for (name, share) in [("Note", 0.14), ("Word", word), ("Sounds", sounds), ("Override", edit), ("Samples", samples)] {
                 cell(ui, share, text(name));
+            }
+            if layered {
+                cell(ui, 0.15, text("Layer")).on_hover_text(text("Recorded pitch and velocity for the main sample"));
             }
         });
         let limit = (ui.ctx().content_rect().height() * 0.24).clamp(72., 220.);
@@ -191,16 +199,16 @@ impl VocalForm {
                             cell(ui, 0.14, &number);
                         }
                         let Some(part) = parts.get(i) else {
-                            cell(ui, 0.24, text("No syllable"));
+                            cell(ui, word, text("No syllable"));
                             return;
                         };
-                        cell(ui, 0.24, &part.label());
-                        cell(ui, 0.25, &part.phones());
+                        cell(ui, word, &part.label());
+                        cell(ui, sounds, &part.phones());
                         let name = crate::localized_format!("Override for note {} ({})", i + 1, pitch);
                         let entry = egui::TextEdit::singleline(&mut self.overrides[i]).hint_text(text("Auto")).char_limit(256);
-                        dirty |= named_text_field(ui.add_sized([width * 0.18, height], entry), &name).changed();
-                        let row = self.checked.as_ref().and_then(|v| v.as_ref().ok()).and_then(|v| v["syllables"].get(i));
-                        let samples = row
+                        dirty |= named_text_field(ui.add_sized([width * edit, height], entry), &name).changed();
+                        let row = rows.and_then(|rows| rows.get(i));
+                        let label = row
                             .map(|r| {
                                 if let Some(e) = r["error"].as_str() {
                                     return e.to_string();
@@ -209,7 +217,11 @@ impl VocalForm {
                                 if r["approximate"] == true { format!("≈ {label}") } else { label }
                             })
                             .unwrap_or_else(|| "—".into());
-                        cell(ui, 0.19, &samples);
+                        cell(ui, samples, &label);
+                        if layered {
+                            let (label, hint) = layer_label(row);
+                            cell(ui, 0.15, &label).on_hover_text(hint);
+                        }
                     })
                 });
             }
@@ -266,7 +278,7 @@ impl VocalForm {
                 self.aliases.split(',').all(|a| !a.trim().is_empty())
             }
             Input::Ust => {
-                vocal_path(app, ui, "UST score", "Browse score…", "vocal.score", &mut self.ust);
+                vocal_path(app, ui, "UST score", "Browse score…", "vocal.score", &mut self.ust, None);
                 ui.label(text("The score starts at the edit selection. Each lyric must match a sample alias."));
                 !self.ust.trim().is_empty()
             }
@@ -280,7 +292,7 @@ impl VocalForm {
             phrasing(ui, &mut self.transition_ms, (self.mode == Input::English).then_some(&mut self.vibrato_cents));
         }
         let previous = self.oto.clone();
-        vocal_path(app, ui, "Voicebank (oto.ini)", "Browse bank…", "vocal.voicebank", &mut self.oto);
+        vocal_path(app, ui, "Voicebank (oto.ini)", "Browse bank…", "vocal.voicebank", &mut self.oto, self.studio_bank.as_deref());
         if previous != self.oto {
             self.checked = None;
         }
@@ -346,9 +358,33 @@ fn bank_summary(v: &Value) -> String {
     crate::localized_format!("{} missing · {} approximated (≈)", v["missing"].to_string(), v["approximated"].to_string())
 }
 
-fn vocal_path(app: &mut SoundApp, ui: &mut egui::Ui, label: &str, browse: &str, purpose: &str, path: &mut String) {
-    let label = crate::localization::text(label);
-    ui.label(label);
+fn layer_label(row: Option<&Value>) -> (String, String) {
+    let Some(row) = row.filter(|r| r["layer"].is_object()) else {
+        return ("—".into(), String::new());
+    };
+    let pitch = soundcraft_midi::note_name(row["layer"]["pitch"].as_u64().unwrap_or_default() as u8);
+    let velocity = &row["layer"]["velocity"];
+    let hint = crate::localized_format!("Note velocity {} · recorded pitch {} · layer velocity {}", row["velocity"], pitch, velocity);
+    (format!("{pitch} · {velocity}"), hint)
+}
+
+fn studio_bank() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let bank = exe.parent()?.parent()?.join("Resources/Voicebanks/Studio English/oto.ini");
+    let path = bank.to_str()?;
+    bank.is_file().then(|| path.to_owned())
+}
+
+fn vocal_path(app: &mut SoundApp, ui: &mut egui::Ui, label: &str, browse: &str, purpose: &str, path: &mut String, studio: Option<&str>) {
+    let label = text(label);
+    ui.horizontal(|ui| {
+        ui.label(label);
+        if let Some(bank) = studio
+            && ui.button(text("Use Studio English")).on_hover_text(text("Choose sung English samples by MIDI pitch and velocity")).clicked()
+        {
+            *path = bank.to_owned();
+        }
+    });
     ui.horizontal(|ui| {
         crate::widgets::named_text_field(ui.add(egui::TextEdit::singleline(path).desired_width((ui.available_width() - 140.).max(130.))), label);
         if let Some(pick) = &app.services.pick_open

@@ -23,7 +23,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             always,
             edit
         ),
-        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?}. Inspect English syllables against MIDI notes without rendering. With oto, report available samples, approximations and missing aliases.",always,preview),
+        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?}. Inspect English syllables against MIDI notes without rendering. With oto, report samples, selected pitch/velocity layers, approximations and missing aliases.",always,preview),
     ]
 }
 
@@ -181,7 +181,7 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
         .map(|(i, part)| {
             json!({
                 "word":part.word,"part":part.part,"parts":part.count,"phones":part.phones(),
-                "pitch":notes.get(i).map(|n|n.pitch),"held":part.held
+                "pitch":notes.get(i).map(|n|n.pitch),"velocity":notes.get(i).map(|n|n.velocity),"held":part.held
             })
         })
         .collect();
@@ -190,11 +190,20 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
     if let Some(oto) = p.get("oto") {
         let path = Path::new(oto.as_str().ok_or_else(|| bad(PREVIEW, "expected an oto.ini path"))?);
         let bank = io::read_interchange_file(path, super::MAX_BANK)?;
-        let sounds = resolve_english(&bank, &parts, &line.overrides).map_err(|err| bad(PREVIEW, err))?;
-        for (row, sound) in rows.iter_mut().zip(sounds) {
+        let bank = soundcraft_vocal::Voicebank::parse(&bank).map_err(|err| bad(PREVIEW, err))?;
+        let sounds = bank.resolve_english(&parts, &line.overrides).map_err(|err| bad(PREVIEW, err))?;
+        for (i, (row, sound)) in rows.iter_mut().zip(sounds).enumerate() {
             match sound {
                 Ok(a) => {
-                    row["samples"] = json!(a.samples());
+                    let aliases = a.samples();
+                    if let Some(note) = notes.get(i) {
+                        let layers = aliases.iter().map(|alias| bank.layer(alias, note)).collect::<Vec<_>>();
+                        if layers.iter().any(Option::is_some) {
+                            row["layer"] = json!(bank.layer(&a.alias, note));
+                            row["sample_layers"] = json!(layers);
+                        }
+                    }
+                    row["samples"] = json!(aliases);
                     row["approximate"] = json!(a.approximate);
                     approximated += usize::from(a.approximate);
                 }

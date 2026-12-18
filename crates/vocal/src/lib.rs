@@ -16,6 +16,7 @@ pub use score::{MAX_NOTES, Note, read_ust};
 
 use andromeda_wavtool::{EnvelopePoint, mix_segment};
 use bank::Entry;
+pub use bank::{Layer, Voicebank};
 use std::f32::consts::FRAC_PI_2;
 use synthesis::Glide;
 mod articulation;
@@ -46,18 +47,12 @@ fn frames(ms: f64, rate: u32) -> usize {
     (ms * f64::from(rate) / 1000.0).round() as usize
 }
 
-fn plan<'a>(
-    notes: &'a [Note],
-    bank: &'a HashMap<String, Entry>,
-    rate: u32,
-    available: usize,
-    width: usize,
-) -> Result<(Vec<Segment<'a>>, usize), String> {
+fn plan<'a>(notes: &'a [Note], bank: &'a Voicebank, rate: u32, available: usize, width: usize) -> Result<(Vec<Segment<'a>>, usize), String> {
     let mut segments: Vec<Segment<'_>> = Vec::with_capacity(notes.len());
     let mut preroll = 0;
     let fade = frames(4.0, rate);
     for note in notes {
-        let entry = bank.get(&note.alias).ok_or_else(|| format!("No sample for alias '{}' in oto.ini", note.alias))?;
+        let entry = bank.select(&note.alias, note).ok_or_else(|| format!("No sample for alias '{}' in oto.ini", note.alias))?;
         if note.end > MAX_FRAMES || note.start >= note.end || note.end - note.start > rate as usize * MAX_NOTE_SECONDS {
             return Err(format!("Invalid timing for '{}' (max {MAX_NOTE_SECONDS} seconds per note, {MAX_FRAMES} frames per take)", note.alias));
         }
@@ -109,7 +104,17 @@ fn plan<'a>(
             preroll = lead.saturating_sub(note.start).min(available);
         }
         let start = (note.start + preroll).saturating_sub(lead);
-        segments.push(Segment { note, entry, start, end: note.end + preroll, fade_in, fade_out: fade, glide });
+        // Leave room for a sung phrase to die away into a rest. Keep closing
+        // consonants audible. A following overlap replaces this with its own fade.
+        let fade_out = if let Some(art) = &note.articulation
+            && entry.layer.is_some()
+        {
+            let release_ms = if art.after.is_empty() { 115. } else { 32. };
+            frames(release_ms, rate).min((note.end - note.start) / 5)
+        } else {
+            fade
+        };
+        segments.push(Segment { note, entry, start, end: note.end + preroll, fade_in, fade_out, glide });
     }
     Ok((segments, preroll))
 }
@@ -159,7 +164,7 @@ pub fn render_with_transition(
     if !(8000..=384000).contains(&rate) || notes.is_empty() || notes.len() > MAX_NOTES {
         return Err(format!("Expected 1–{MAX_NOTES} notes at 8–384 kHz"));
     }
-    let bank = bank::parse(oto)?;
+    let bank = Voicebank::parse(oto)?;
     if glide_ms > 160 {
         return Err("Transition must be between 0 and 160 ms".into());
     }
@@ -170,7 +175,7 @@ pub fn render_with_transition(
     for segment in segments {
         let extras = segment.note.articulation.iter().flat_map(|a| a.before.iter().chain(&a.after));
         for alias in std::iter::once(segment.note.alias.as_str()).chain(extras.map(|p| p.alias.as_str())) {
-            let file = bank.get(alias).ok_or_else(|| format!("Missing alias '{alias}'"))?.file.as_str();
+            let file = bank.select(alias, segment.note).ok_or_else(|| format!("Missing alias '{alias}'"))?.file.as_str();
             if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(file) {
                 let input = load(file)?;
                 remaining = remaining.checked_sub(input.len()).ok_or("Voicebank sample budget exceeded for this take")?;

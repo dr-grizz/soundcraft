@@ -14,6 +14,7 @@ pub(crate) fn text(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
 
 #[derive(Debug)]
 pub(crate) struct Entry {
+    pub layer: Option<Layer>,
     pub file: String,
     pub offset: f64,
     pub fixed: f64,
@@ -39,25 +40,84 @@ fn record(line: &str) -> Result<(String, Entry), String> {
         Some(s) => s.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or("invalid timing"),
         None => Err("expected five timing fields"),
     };
-    let entry = Entry { file, offset: timing()?, fixed: timing()?, cutoff: timing()?, lead: timing()?, overlap: timing()? };
+    let entry = Entry { layer: None, file, offset: timing()?, fixed: timing()?, cutoff: timing()?, lead: timing()?, overlap: timing()? };
     if entry.offset < 0.0 || entry.fixed < 0.0 {
         return Err("negative sample offset or fixed length".into());
     }
     Ok((alias, entry))
 }
 
-pub(crate) fn parse(bytes: &[u8]) -> Result<HashMap<String, Entry>, String> {
-    let mut entries = HashMap::new();
-    for (index, line) in text(bytes)?.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with([';', '#']) {
-            continue;
+/// A comment directive groups classic oto lines by recorded MIDI pitch and
+/// velocity. Untagged banks retain the first entry for a duplicate alias.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Layer {
+    pub pitch: u8,
+    pub velocity: u8,
+}
+
+impl Layer {
+    fn parse(value: &str) -> Option<Self> {
+        let (pitch, velocity) = value.split_once(',')?;
+        let pitch = pitch.trim().parse().ok()?;
+        let velocity = velocity.trim().parse().ok()?;
+        (pitch <= 127 && (1..=127).contains(&velocity)).then_some(Self { pitch, velocity })
+    }
+}
+
+pub struct Voicebank {
+    entries: HashMap<String, Vec<Entry>>,
+}
+
+impl Voicebank {
+    pub(crate) fn contains_key(&self, alias: &str) -> bool {
+        self.entries.contains_key(alias)
+    }
+
+    pub(crate) fn has_attack(&self, alias: &str) -> bool {
+        self.entries.get(alias).is_some_and(|list| list.iter().all(|e| e.fixed > 0. || e.lead > 0.))
+    }
+
+    pub(crate) fn select(&self, alias: &str, note: &crate::Note) -> Option<&Entry> {
+        self.entries.get(alias)?.iter().min_by_key(|entry| match entry.layer {
+            Some(l) => (l.pitch.abs_diff(note.pitch), l.velocity.abs_diff(note.velocity), l.pitch, l.velocity),
+            None => (u8::MAX, u8::MAX, 0, 0),
+        })
+    }
+
+    /// Uses the same lookup as timing, decoding, consonants and synthesis.
+    pub fn layer(&self, alias: &str, note: &crate::Note) -> Option<Layer> {
+        self.select(alias, note)?.layer
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let mut entries = HashMap::<String, Vec<Entry>>::new();
+        let mut layer = None;
+        for (index, line) in text(bytes)?.lines().enumerate() {
+            let line = line.trim();
+            if let Some(value) = line.strip_prefix("#soundcraft-layer=") {
+                layer = Some(Layer::parse(value).ok_or_else(|| format!("oto.ini line {}: expected layer pitch 0–127, velocity 1–127", index + 1))?);
+                continue;
+            }
+            if line.is_empty() || line.starts_with([';', '#']) {
+                continue;
+            }
+            let (alias, mut entry) = record(line).map_err(|e| format!("oto.ini line {}: {e}", index + 1))?;
+            let choices = entries.entry(alias).or_default();
+            if choices.iter().any(|e| e.layer == layer) {
+                if layer.is_some() {
+                    return Err(format!("oto.ini line {}: duplicate alias in layer", index + 1));
+                }
+                continue;
+            }
+            if choices.len() >= 128 {
+                return Err(format!("oto.ini line {}: at most 128 recordings per alias", index + 1));
+            }
+            entry.layer = layer;
+            choices.push(entry);
         }
-        let (alias, entry) = record(line).map_err(|e| format!("oto.ini line {}: {e}", index + 1))?;
-        entries.entry(alias).or_insert(entry);
+        if entries.is_empty() {
+            return Err("No samples in oto.ini".into());
+        }
+        Ok(Self { entries })
     }
-    if entries.is_empty() {
-        return Err("No samples in oto.ini".into());
-    }
-    Ok(entries)
 }
