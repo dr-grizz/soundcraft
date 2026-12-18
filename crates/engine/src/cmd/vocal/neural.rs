@@ -37,16 +37,21 @@ pub(super) struct Score {
 }
 /// Use the singer's extra English phones only for dictionary readings.
 /// Keep the generic ARPAbet text intact in the score and in sample banks.
-pub(super) fn diction(part: &super::Syllable, inventory: &[String]) -> (String, usize) {
+pub(super) fn diction(part: &super::Syllable, inventory: &[String], note: Option<&Note>, rate: u32) -> (String, usize) {
     if part.stress.is_none() || inventory.is_empty() {
         return (part.phones(), part.onset.len());
     }
     let has = |p: &str| inventory.iter().any(|sound| sound == p);
     let mut sounds: Vec<_> = part.onset.iter().map(String::as_str).collect();
-    match sounds.as_slice() {
-        ["T", "R"] if has("TR") => sounds = vec!["TR"],
-        ["D", "R"] if has("DR") => sounds = vec!["DR"],
-        _ => {}
+    // Let the stop release into an independent R on longer notes. Keep
+    // the compact attack for fast passages and banks missing either part.
+    let separate = note.is_some_and(|n| n.end - n.start >= rate as usize / 4);
+    if !separate || !sounds.iter().all(|p| has(p)) {
+        match sounds.as_slice() {
+            ["T", "R"] if has("TR") => sounds = vec!["TR"],
+            ["D", "R"] if has("DR") => sounds = vec!["DR"],
+            _ => {}
+        }
     }
     let nucleus = sounds.len();
     sounds.push(if part.vowel == "AH" && part.stress == Some(0) && has("AX") { "AX" } else { &part.vowel });
@@ -63,14 +68,14 @@ pub(super) fn score(line: &Lyrics, notes: &mut [Note], rate: u32, inventory: &[S
     line.expression.apply(notes).map_err(|e| bad(ID, e))?;
     let mut events = Vec::with_capacity(notes.len());
     for (i, (part, note)) in parts.iter().zip(notes).enumerate() {
-        if !(24..=108).contains(&note.pitch) || note.end - note.start < (rate / 25) as usize {
-            return Err(bad(ID, format!("Note {} needs at least 40 ms and MIDI pitch 24–108", i + 1)));
+        if note.end - note.start < (rate / 25) as usize {
+            return Err(bad(ID, format!("Note {} needs at least 40 ms", i + 1)));
         }
         note.set_singing_vibrato(rate, line.vibrato_cents);
         let tone = line.expression.notes.get(&(i + 1)).and_then(|n| n.tone).unwrap_or(line.expression.tone);
         let count = ((note.end - note.start) * 200).div_ceil(rate as usize);
         let hz = (0..=count).map(|j| note.sung_hz(j as f64 / count as f64, rate)).collect();
-        let (phones, nucleus) = diction(part, inventory);
+        let (phones, nucleus) = diction(part, inventory, Some(note), rate);
         events.push(Event {
             start: note.start,
             end: note.end,
@@ -341,7 +346,7 @@ mod tests {
     fn optional_english_phones_respect_stress_holds_and_literal_readings() {
         let parts = super::super::pronounce("the + sun drift true [D R IH F T] [AH0]").unwrap();
         let inventory = ["AX".into(), "DR".into(), "TR".into()];
-        let mapped: Vec<_> = parts.iter().map(|p| diction(p, &inventory)).collect();
+        let mapped: Vec<_> = parts.iter().map(|p| diction(p, &inventory, None, 48000)).collect();
         assert_eq!(
             mapped,
             [
@@ -355,7 +360,23 @@ mod tests {
             ]
         );
         for part in parts {
-            assert_eq!(diction(&part, &["SP".into()]), (part.phones(), part.onset.len()));
+            assert_eq!(diction(&part, &["SP".into()], None, 48000), (part.phones(), part.onset.len()));
+        }
+    }
+
+    #[test]
+    fn a_long_note_can_separate_the_stop_and_r_when_both_are_available() {
+        let parts = super::super::pronounce("true drift").unwrap();
+        let inventory = ["TR", "DR", "T", "D", "R"].map(str::to_owned);
+        let long = Note::new(String::new(), 60, 0, 24000);
+        let short = Note::new(String::new(), 60, 0, 4800);
+        for (part, attack) in parts.iter().zip(["TR", "DR"]) {
+            assert_eq!(diction(part, &inventory, Some(&long), 48000), (part.phones(), 2));
+            for (note, bank) in [(&long, &inventory[..4]), (&short, &inventory[..])] {
+                let (phones, nucleus) = diction(part, bank, Some(note), 48000);
+                assert_eq!(nucleus, 1);
+                assert!(phones.starts_with(attack));
+            }
         }
     }
 
@@ -377,6 +398,23 @@ mod tests {
         assert_eq!(hz.len(), 55);
         assert!(hz[..5].iter().all(|v| *v == 0.));
         assert!(hz[5] < hz[20] && hz[20] < hz[30] && hz[30] < hz[40]);
+    }
+
+    #[test]
+    fn register_transposes_the_singer_and_pitch_curve_together() {
+        let mut line =
+            Lyrics::read(&json!({"lyrics":"three +","vibrato_cents":16,"expression":{"notes":{"1":{"pitch_cents":[-50,-12,0,0,3,5,9,6,0]}}}}), None)
+                .unwrap();
+        let notes = [Note::new("".into(), 69, 0, 24000), Note::new("".into(), 72, 24000, 48000)];
+        let original = score(&line, &mut notes.clone(), 48000, &[]).unwrap();
+        line.expression.register = -12;
+        let lower = score(&line, &mut notes.clone(), 48000, &[]).unwrap();
+        for (low, high) in lower.notes.iter().zip(&original.notes) {
+            assert_eq!(low.pitch + 12, high.pitch);
+            assert_eq!(low.hz.len(), high.hz.len());
+            assert!(low.hz.iter().zip(&high.hz).all(|(a, b)| (a * 2. - b).abs() < 0.01));
+        }
+        assert_eq!(lower.soulx()[0]["note_pitch"], "57 60");
     }
 
     #[test]

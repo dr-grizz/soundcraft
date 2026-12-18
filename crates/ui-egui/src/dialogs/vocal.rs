@@ -35,7 +35,7 @@ pub struct VocalForm {
     mode: Input,
     aliases: String,
     lyrics: String,
-    notes: Result<Vec<String>, String>,
+    notes: Result<Vec<u8>, String>,
     parts: Result<Vec<Syllable>, String>,
     last_valid: Vec<Syllable>,
     overrides: Vec<String>,
@@ -59,11 +59,7 @@ impl VocalForm {
         let midi = id.and_then(|id| s.find_clip(id).and_then(|(_, c)| matches!(c.content, ClipContent::Midi { .. }).then(|| (id, c.name.clone()))));
         let notes = midi
             .as_ref()
-            .map(|(id, _)| {
-                cmd::vocal_notes(s, *id)
-                    .map(|(notes, _)| notes.iter().map(|n| soundcraft_midi::note_name(n.pitch)).collect())
-                    .map_err(|e| e.to_string())
-            })
+            .map(|(id, _)| cmd::vocal_notes(s, *id).map(|(notes, _)| notes.iter().map(|n| n.pitch).collect()).map_err(|e| e.to_string()))
             .unwrap_or_else(|| Ok(Vec::new()));
         let saved = id.and_then(|id| cmd::saved_lyrics(s, id));
         let mode = if midi.is_none() {
@@ -205,7 +201,7 @@ impl VocalForm {
             for i in range {
                 ui.push_id(i, |ui| {
                     ui.horizontal(|ui| {
-                        let pitch = notes.get(i).map_or("—", String::as_str);
+                        let pitch = notes.get(i).map_or_else(|| "—".to_owned(), |&p| soundcraft_midi::note_name(p));
                         let number = format!("{}  {pitch}", i + 1);
                         if notes.len() == parts.len() {
                             let button = egui::Button::new(&number).truncate();
@@ -306,12 +302,17 @@ impl VocalForm {
             }
             Input::Expression => {
                 let limit = (ui.ctx().content_rect().height() - 280.).max(160.);
-                egui::ScrollArea::vertical()
+                let register = self.panel.data.register;
+                let ready = egui::ScrollArea::vertical()
                     .id_salt("vocal_expression")
                     .max_height(limit)
                     .auto_shrink([false, true])
                     .show(ui, |ui| self.panel.show(ui, &self.notes, &self.parts, &mut self.transition_ms, &mut self.vibrato_cents))
-                    .inner
+                    .inner;
+                if self.panel.data.register != register {
+                    self.checked = None;
+                }
+                ready
             }
             Input::Aliases => {
                 let label = text("Syllables");
@@ -329,7 +330,10 @@ impl VocalForm {
         if self.mode.english()
             && let Ok(notes) = &self.notes
         {
-            matched &= self.panel.check_notes(ui, notes.len());
+            matched &= self.panel.check_notes(ui, notes);
+            if self.mode != Input::Expression && self.panel.data.register != 0 {
+                ui.label(crate::localized_format!("Vocal register {:+} st", self.panel.data.register));
+            }
         }
         if !matches!(self.mode, Input::Expression | Input::Voices) {
             phrasing(ui, &mut self.transition_ms, (self.mode == Input::English).then_some(&mut self.vibrato_cents));

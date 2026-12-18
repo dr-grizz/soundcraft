@@ -10,7 +10,7 @@ use soundcraft_engine::cmd::NoteExpression;
 pub(super) fn editor(ui: &mut Ui, edit: &mut NoteExpression, point: &mut usize) {
     ui.horizontal_wrapped(|ui| {
         ui.strong(text("Pitch curve"));
-        ui.label(text("Cents above or below the MIDI note"));
+        ui.label(text("Cents above or below the sung note"));
         if ui.button(text("Scoop")).clicked() {
             edit.pitch_cents = [-70, -24, -4, 0, 0, 0, 0, 0, 0];
         }

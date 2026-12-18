@@ -33,7 +33,6 @@ pub struct Frames {
     reference: Vec<f32>,
     pub mix: Vec<f32>,
     pub gain: Vec<f32>,
-    pub dental: Vec<f32>,
     pub shift: Vec<f32>,
     pub air: Vec<f32>,
     pub offset: usize,
@@ -127,7 +126,6 @@ impl Frames {
         plan.rest(pad + 1, pad + 1, pitch);
         out.push_midi(pitch, pad + 1);
         out.silence(pad + 1, *out.f0.last().ok_or("No voiced frames")?);
-        out.dental.resize(out.f0.len(), 0.);
         out.mix.resize(out.f0.len(), 0.);
         for (mid, left, right) in joins {
             let width = ((s.transition_ms as f64 * fps / 2000.).round() as usize).min(left).min(right);
@@ -192,7 +190,12 @@ mod tests {
         assert!(onset(&f, "TH") < start + 50);
         assert_eq!(onset(&f, "IH"), start + 50);
         assert!(f.gain[onset(&f, "TH")] > 0.);
-        assert!(f.dental[onset(&f, "TH")] > f.dental[onset(&f, "IH")]);
+        let mut hiss: Vec<_> = (0..f.len).map(|i| if i % 2 == 0 { 1. } else { -1. }).collect();
+        crate::diction::shape(&mut hiss, &f, 48000, 480);
+        let vowel = (onset(&f, "IH") - start) * 480;
+        let th = (onset(&f, "TH") - start) * 480;
+        assert!(hiss[th..vowel].iter().map(|x| x.abs()).sum::<f32>() < (vowel - th) as f32 * 0.6);
+        assert_eq!(hiss[vowel], 1.);
         let lead = render(vec![note(12000, 24000)]);
         assert!(onset(&lead, "S") >= start && onset(&lead, "S") < start + 25);
         assert!(lead.gain[onset(&lead, "S")] > 0.);
@@ -252,6 +255,24 @@ mod tests {
         dry.transition_ms = 0;
         let f = Frames::build(dry, 48000, 480, |_| Ok(None)).unwrap();
         assert!(!f.mix.iter().any(|x| *x > 0.));
+    }
+
+    #[test]
+    fn connected_words_share_one_dental_and_leave_room_for_r() {
+        let pair = |release: &str, attack: &str, nucleus| {
+            render(vec![
+                Note { phones: format!("IY {release}"), nucleus: 0, ..note(0, 24000) },
+                Note { phones: format!("{attack} AX"), nucleus, ..note(24000, 48000) },
+            ])
+        };
+        let shared = pair("DH", "DH", 1);
+        let single = pair("", "DH", 1);
+        assert_eq!(shared.phones, single.phones);
+        assert_eq!(onset(&shared, "AX"), onset(&single, "AX"));
+        assert!(onset(&shared, "AX") - onset(&shared, "DH") < 2 * (onset(&single, "AX") - onset(&single, "DH")));
+        let cluster = pair("F T", "TH R", 2);
+        assert_eq!(onset(&cluster, "AX"), onset(&single, "AX"));
+        assert!(onset(&cluster, "AX") - onset(&cluster, "R") > onset(&cluster, "R") - onset(&cluster, "TH"));
     }
 
     #[test]

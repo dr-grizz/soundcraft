@@ -61,6 +61,7 @@ A consonant can start before the beat where there is room. MIDI uses the clip's 
 
 In **Lyrics…**, match the English syllables to the MIDI notes. Click a note number in the table or choose **Vocal Expression** and pick a note from the list. A dot marks each edited note. **Previous note** and **Next note** move through the phrase.
 
+- **Vocal register** moves the sung melody by up to an octave in whole semitones. Try −4 for a lower solo take. The MIDI clip, accompaniment and existing audio stay at their original pitches. Use −12 for the same notes an octave lower if they fit the singer’s range. **Original pitch** resets the offset to zero. The sung range shows the resulting notes before bends and vibrato.
 - **Formant** shifts the vowel resonances by up to four semitones in either direction. Start around −1 for a darker sound or +1 for a brighter sound. The MIDI pitch stays the same.
 - **Breathiness** blends filtered noise into the vowel, following its volume. Try 10–15% first. **Override tone** gives the selected note its own formant and breathiness. Clear it to use the clip settings again.
 - **Pitch curve** spans the vowel from start to finish. Its nine points bend the melody by up to 200 cents either way. A semitone is 100 cents. Drag a point vertically, use the value field, or Tab to a point and press ↑ or ↓ for one cent. Hold Shift for ten cents. Double-click a point to zero it. **Scoop**, **Fall** and **Flat** replace the entire curve. The graph shows the manual bend. Glide and vibrato are added during rendering.
@@ -88,7 +89,9 @@ This version supports English ARPAbet banks with a local ONNX acoustic model and
 
 ### Shape English pronunciation and phrasing
 
-Choose **DiffSinger · CHiAKi** under **Voices**, set **Voice conversion** to **Off**, and use **Check voicebank**. Automatic words can use a bank’s combined `DR` and `TR` sounds and its unstressed `AX` (schwa). The check shows the actual sounds selected for that singer. Bracketed pronunciations stay literal. For example, try `drift` and `[D R IH F T]` to compare combined and separate attacks.
+Choose **DiffSinger · CHiAKi** under **Voices**, set **Voice conversion** to **Off**, and use **Check voicebank**. For automatic words, longer notes separate the stop and R in “drift” and “truth” when the bank has both sounds. Faster notes can use the bank’s combined `DR` and `TR` sounds. The singer can also use an unstressed `AX` (schwa). The check shows the sounds selected for that singer.
+
+Compare “thin” with “sin” and “then” with “den.” The unvoiced `TH` uses a softer stream of air than S. The voiced `DH` keeps the singer’s low harmonics. Bracketed pronunciations stay literal, so you can type `[TH IH N]` for “thin” or `[DH EH N]` for “then.” Listen to “three,” “soft winds” and “drift through” for the balance of consonants at word boundaries.
 
 Consonants can begin just before the beat so the vowel arrives on time. If a clip starts directly on the first note, the attack stays inside that note. A plus sign extends one vowel across connected notes. Use a longer note to give a dense cluster room.
 
@@ -143,15 +146,15 @@ soundcraft-cli run --in Song.scraft \
 
 Pass `lyrics` directly to `vocal.render` for a single undoable operation. Supply `overrides` as an array with one slot per syllable, using empty strings for automatic sounds. Call `vocal.preview` with just the clip ID to read its saved line. Render a UST with `{"ust":"song.ust","oto":"singer/oto.ini"}` or use `{"clip":2,"aliases":["la"],"oto":"singer/oto.ini"}` to repeat one sound. All render forms accept an optional `at` in session samples.
 
-To shape the third note of a clip that already has English lyrics, use
+To lower the sung melody by four semitones and shape the third note of a clip that already has English lyrics, use
 
 ```sh
 soundcraft-cli run --in Take.scraft \
-  --cmd 'vocal.lyrics={"clip":2,"expression":{"tone":{"formant":-0.7,"breathiness":10},"notes":{"3":{"pitch_cents":[-40,-12,0,4,0,0,0,-10,-32],"vibrato":{"depth_cents":30,"rate_hz":5.3,"start_pct":35}}}}}' \
+  --cmd 'vocal.lyrics={"clip":2,"expression":{"register":-4,"tone":{"formant":-0.7,"breathiness":10},"notes":{"3":{"pitch_cents":[-40,-12,0,4,0,0,0,-10,-32],"vibrato":{"depth_cents":30,"rate_hz":5.3,"start_pct":35}}}}}' \
   --cmd 'vocal.preview={"clip":2}' --save Shaped.scraft
 ```
 
-The optional `expression` object replaces the previous expression settings. Omit it to retain them, or supply `{}` to reset them. Note keys start at 1. Each note can also specify its own `tone` object. Use `vocal.preview` to read the settings before changing one note. The renderer accepts the same object on `vocal.render`.
+The optional `expression` object replaces the previous expression settings. Omit it to retain them, or supply `{}` to reset them. Note keys start at 1. Each note can also specify its own `tone` object. Use `vocal.preview` to read the settings before changing one note. The renderer accepts the same object on `vocal.render`. `register` takes an integer from −12 to 12 and defaults to zero. Each matched `vocal.preview` row gives the original `pitch` and the transposed `sung_pitch` in MIDI numbers. Sample layers follow the sung pitch. Keep all sung notes in the range 24–108. A singer’s useful range may be narrower.
 
 ## Sample bank limits
 

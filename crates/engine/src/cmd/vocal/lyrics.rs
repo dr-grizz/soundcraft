@@ -19,11 +19,11 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             "Edit Lyrics",
             [],
             None,
-            "{clip, lyrics?, overrides?: [alias or empty string per note], transition_ms?: 0..160, vibrato_cents?: 0..60, expression?: {tone?, notes?}}. Save a MIDI line or update its controls. Notes use one-based keys, nine pitch_cents points, optional tone {formant, breathiness} and vibrato {depth_cents, rate_hz, start_pct}. Empty lyrics clear the line.",
+            "{clip, lyrics?, overrides?: [alias or empty string per note], transition_ms?: 0..160, vibrato_cents?: 0..60, expression?: {register?: -12..12 semitones, tone?, notes?}}. Save a MIDI line or update its controls. Notes use one-based keys, nine pitch_cents points, optional tone {formant, breathiness} and vibrato {depth_cents, rate_hz, start_pct}. Empty lyrics clear the line.",
             always,
             edit
         ),
-        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?, diffsinger?, soulx?, convert?}. Inspect English syllables against MIDI notes without rendering. With oto, report samples, selected pitch/velocity layers, approximations and missing aliases.",always,preview),
+        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?, diffsinger?, soulx?, convert?}. Inspect English syllables, MIDI pitch and sung_pitch after the register shift without rendering. With oto, report samples, selected pitch/velocity layers, approximations and missing aliases.",always,preview),
     ]
 }
 
@@ -165,15 +165,17 @@ fn edit(e: &mut Engine, p: &Value) -> Result<Value> {
     }
     let (notes, _) = super::vocal_notes(e.session(), id)?;
     let count = line.matched(notes.len())?.len();
+    for note in &notes {
+        line.expression.sung_pitch(note.pitch).map_err(|e| bad(EDIT, e))?;
+    }
     line.store(e, id)?;
     Ok(json!({"clip":id,"syllables":count}))
 }
 
 fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
     let id = clip_id(p, PREVIEW)?;
-    let (notes, _) = super::vocal_notes(e.session(), id)?;
+    let (mut notes, _) = super::vocal_notes(e.session(), id)?;
     let line = Lyrics::read(p, saved_lyrics(e.session(), id).as_ref())?;
-    line.expression.validate(notes.len()).map_err(|err| bad(PREVIEW, err))?;
     let parts = line.split()?;
     let mut rows: Vec<_> = parts
         .iter()
@@ -185,6 +187,12 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
             })
         })
         .collect();
+    // Resolve sample layers against the actual singing range. Keep the
+    // original MIDI pitch in the preview for editors and existing clients.
+    line.expression.apply(&mut notes).map_err(|err| bad(PREVIEW, err))?;
+    for (row, note) in rows.iter_mut().zip(&notes) {
+        row["sung_pitch"] = json!(note.pitch);
+    }
     let mut missing = 0;
     let mut approximated = 0;
     if p.get("diffsinger").is_some() || p.get("soulx").is_some() || p.get("convert").is_some() {
@@ -192,7 +200,8 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
         return Err(bad(PREVIEW, "Neural vocals require the desktop app"));
         #[cfg(any(unix, windows))]
         {
-            missing = super::voices::preview(p, &line, &parts, &mut rows).map_err(|err| super::voices::operation(PREVIEW, err))?;
+            missing = super::voices::preview(p, &line, &parts, &notes, e.session().sample_rate.hz(), &mut rows)
+                .map_err(|err| super::voices::operation(PREVIEW, err))?;
         }
     }
     if let Some(oto) = p.get("oto") {

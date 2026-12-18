@@ -1,6 +1,7 @@
 //! Isolated offline worker for trusted, locally installed English DiffSinger
 //! banks. The host supplies the score and owns all session/file mutations.
 mod bank;
+mod diction;
 mod score;
 mod timing;
 use bank::Bank;
@@ -166,16 +167,11 @@ fn synthesize(bank: &Bank, f: &Frames) -> Result<Vec<f32>> {
     // Smooth the note gain across boundaries, including sounding rests.
     let mut gain = 0.;
     let alpha = 1. - (-1.0 / (0.010 * bank.config.sample_rate as f32)).exp();
-    // Keep the soft air of unvoiced TH distinct from the sharper S.
-    // Crossfade a gentle high cut on just those frames, with no filter reset.
-    let low_pass = 1. - (-std::f32::consts::TAU * 2550. / bank.config.sample_rate as f32).exp();
-    let (mut dental, mut low) = (0., 0.);
+    diction::shape(&mut samples, f, bank.config.sample_rate, hop);
     for (i, x) in samples.iter_mut().enumerate() {
         let frame = (i + f.offset) / hop;
         gain += alpha * (f.gain[frame] - gain);
-        dental += alpha * (f.dental[frame] - dental);
-        low += low_pass * (*x - low);
-        *x = gain * (*x + dental * (low - *x));
+        *x *= gain;
     }
     Ok(samples)
 }

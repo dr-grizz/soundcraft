@@ -93,6 +93,14 @@ fn preview_and_audio_agree_on_the_sung_note_and_its_release_after_velocity_edits
     assert_eq!(first["syllables"][0]["layer"], json!({"pitch":57,"velocity":56}));
     e.execute("midi.note_edit", &json!({"clip":clip,"index":0,"velocity":110})).unwrap();
     let next = e.execute("vocal.preview", &params).unwrap();
+    let mut low = params.clone();
+    low["expression"] = json!({"register": -12});
+    let lower = e.execute("vocal.preview", &low).unwrap();
+    assert_eq!(lower["syllables"][0]["pitch"], 56);
+    assert_eq!(lower["syllables"][0]["sung_pitch"], 44);
+    assert_eq!(lower["syllables"][0]["sample_layers"], json!([{"pitch":45,"velocity":112},{"pitch":45,"velocity":112}]));
+    // Only the original register has samples on disk.
+    assert!(e.execute(ID, &low).is_err());
     assert_eq!(next["syllables"][0]["velocity"], 110);
     assert_eq!(next["syllables"][0]["sample_layers"], json!([{"pitch":57,"velocity":112},{"pitch":57,"velocity":88}]));
     assert_eq!(e.execute(ID, &params).unwrap()["notes"], 1);
@@ -153,6 +161,8 @@ fn expression_edits_validate_before_commit_and_round_trip_with_the_line() {
     e.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":"one","vibrato_cents":24})).unwrap();
     let before = e.session().to_json().unwrap();
     for bad in [
+        json!({"register":-13}),
+        json!({"register":2.5}),
         json!({"tone":{"formant":5}}),
         json!({"tone":{"breathiness":101}}),
         json!({"notes":{"0":{}}}),
@@ -164,7 +174,7 @@ fn expression_edits_validate_before_commit_and_round_trip_with_the_line() {
         assert!(e.execute("vocal.lyrics", &json!({"clip":clip,"expression":bad})).is_err());
         assert_eq!(before, e.session().to_json().unwrap());
     }
-    let edit = json!({"tone":{"formant":-1.5,"breathiness":12},"notes":{"1":{
+    let edit = json!({"register":-4,"tone":{"formant":-1.5,"breathiness":12},"notes":{"1":{
         "pitch_cents":[-70,-23,0,1,2,1,0,-10,-22],
         "tone":{"formant":1.0,"breathiness":20},
         "vibrato":{"depth_cents":32,"rate_hz":5.5,"start_pct":45}
@@ -182,6 +192,28 @@ fn expression_edits_validate_before_commit_and_round_trip_with_the_line() {
     assert_eq!(line["lyrics"], "one");
     assert_eq!(line["vibrato_cents"], 24);
     assert_eq!(line["expression"], edit);
+    assert_eq!(line["syllables"][0]["pitch"], 60);
+    assert_eq!(line["syllables"][0]["sung_pitch"], 56);
+    let original = reopened.execute("vocal.preview", &json!({"clip":clip,"expression":{}})).unwrap();
+    assert_eq!(original["syllables"][0]["sung_pitch"], 60);
     let oto = dir.path().join("oto.ini");
     assert!(reopened.execute(ID, &json!({"clip":clip,"oto":oto,"aliases":["a"],"expression":edit})).is_err());
+}
+
+#[test]
+fn invalid_register_at_either_limit_leaves_the_previous_line_in_place() {
+    let mut e = Engine::default();
+    let track = e.execute("track.new", &json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = e.execute("midi.new_clip", &json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    for (tick, pitch) in [(0, 24), (960, 108)] {
+        e.execute("midi.note_add", &json!({"clip":clip,"start_ticks":tick,"pitch":pitch,"length_ticks":960})).unwrap();
+    }
+    e.execute("vocal.lyrics", &json!({"clip":clip,"lyrics":"thin ice"})).unwrap();
+    let before = e.session().to_json().unwrap();
+    for shift in [-1, 1] {
+        let p = json!({"clip":clip,"expression":{"register":shift}});
+        assert!(e.execute("vocal.preview", &p).is_err());
+        assert!(e.execute("vocal.lyrics", &p).is_err());
+        assert_eq!(before, e.session().to_json().unwrap());
+    }
 }

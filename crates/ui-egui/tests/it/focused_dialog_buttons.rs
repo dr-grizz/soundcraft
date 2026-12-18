@@ -392,6 +392,10 @@ fn a_keyboard_pitch_edit_and_vibrato_override_follow_only_the_chosen_note() {
     menus::invoke_menu(&mut app, "vocal.render", "Render Vocal");
     let mut h = harness(app);
     enter_on(&mut h, "Vocal Expression");
+    h.get_by_role_and_label(Role::Slider, "Vocal register").focus();
+    h.run_steps(2);
+    h.key_press(Key::ArrowLeft);
+    h.run_steps(3);
     enter_on(&mut h, "Next note");
     enter_on_widget(&mut h, Role::CheckBox, "Override vibrato");
     h.get_by_role_and_label(Role::Slider, "Pitch point 3 of 9").focus();
@@ -400,6 +404,10 @@ fn a_keyboard_pitch_edit_and_vibrato_override_follow_only_the_chosen_note() {
     h.run_steps(3);
     enter_on(&mut h, "Apply expression");
     let line = h.state_mut().run("vocal.preview", json!({"clip":clip})).unwrap();
+    for row in line["syllables"].as_array().unwrap() {
+        assert_eq!(row["pitch"], 60);
+        assert!(row["sung_pitch"].as_u64().unwrap() < 60);
+    }
     let notes = &line["expression"]["notes"];
     assert!(notes.get("1").is_none());
     assert!(notes["2"]["pitch_cents"][2].as_i64().unwrap() > 0);

@@ -1,6 +1,6 @@
 //! Per-user singer registrations and private, local reference recordings.
 //! No executable or library location is accepted from a score or command.
-use super::{CommandSpec, Engine, EngineError, ID, Lyrics, Result, Syllable, Value, always, bad, clip_id, cmd, io, json, neural};
+use super::{CommandSpec, Engine, EngineError, ID, Lyrics, Note, Result, Syllable, Value, always, bad, clip_id, cmd, io, json, neural};
 use io::voice_files::local;
 use std::{
     env,
@@ -204,7 +204,7 @@ fn profile(e: &mut Engine, p: &Value) -> Result<Value> {
     Ok(json!({"profile":artist,"seconds":duration,"aligned":p.get("clip").is_some()}))
 }
 
-pub(super) fn preview(p: &Value, line: &Lyrics, parts: &[Syllable], rows: &mut [Value]) -> Result<usize> {
+pub(super) fn preview(p: &Value, line: &Lyrics, parts: &[Syllable], notes: &[Note], rate: u32, rows: &mut [Value]) -> Result<usize> {
     let choice = Choice::read(p)?;
     if let Some(profile) = choice.convert {
         reference(&profile, false)?;
@@ -220,8 +220,8 @@ pub(super) fn preview(p: &Value, line: &Lyrics, parts: &[Syllable], rows: &mut [
         None
     };
     let mut missing = 0;
-    for (part, row) in parts.iter().zip(rows) {
-        let (symbols, _) = neural::diction(part, phones.as_deref().unwrap_or_default());
+    for (i, (part, row)) in parts.iter().zip(rows).enumerate() {
+        let (symbols, _) = neural::diction(part, phones.as_deref().unwrap_or_default(), notes.get(i), rate);
         if let Some(absent) = symbols.split_whitespace().find(|p| phones.as_ref().is_some_and(|set| !set.iter().any(|s| s == p))) {
             row["error"] = json!(format!("Missing {absent}"));
             missing += 1;

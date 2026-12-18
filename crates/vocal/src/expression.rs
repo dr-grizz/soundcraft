@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Expression {
+    /// Offset the sung melody in semitones without editing the MIDI clip.
+    #[serde(skip_serializing_if = "unison")]
+    pub register: i8,
     pub tone: Tone,
     /// One-based position among visible MIDI notes, like the pronunciation table.
     pub notes: BTreeMap<usize, NoteExpression>,
@@ -60,8 +63,21 @@ impl Tone {
     }
 }
 
+fn unison(register: &i8) -> bool {
+    *register == 0
+}
+
 impl Expression {
+    pub fn sung_pitch(&self, midi: u8) -> Result<u8, &'static str> {
+        midi.checked_add_signed(self.register)
+            .filter(|p| (24..=108).contains(p))
+            .ok_or("Choose a vocal register that keeps all sung notes within MIDI 24–108")
+    }
+
     pub fn validate(&self, count: usize) -> Result<(), &'static str> {
+        if !(-12..=12).contains(&self.register) {
+            return Err("Use a vocal register of −12 to +12 semitones");
+        }
         self.tone.validate()?;
         for (&number, note) in &self.notes {
             if number == 0 || number > count.min(MAX_NOTES) {
@@ -71,7 +87,7 @@ impl Expression {
                 tone.validate()?;
             }
             if note.pitch_cents.iter().any(|c| !(-200..=200).contains(c)) {
-                return Err("Each pitch point must be within 200 cents of the MIDI note");
+                return Err("Each pitch point must be within 200 cents of the sung note");
             }
             if let Some(v) = note.vibrato
                 && (v.depth_cents > 100 || !(2.0..=10.0).contains(&v.rate_hz) || v.start_pct > 95)
@@ -84,7 +100,12 @@ impl Expression {
 
     pub fn apply(&self, notes: &mut [Note]) -> Result<(), &'static str> {
         self.validate(notes.len())?;
+        // Check the whole line before changing any of the render notes.
+        for note in notes.iter() {
+            self.sung_pitch(note.pitch)?;
+        }
         for (i, note) in notes.iter_mut().enumerate() {
+            note.pitch = self.sung_pitch(note.pitch)?;
             let edit = self.notes.get(&(i + 1)).copied().unwrap_or_default();
             note.tone = edit.tone.unwrap_or(self.tone);
             note.expression = edit;

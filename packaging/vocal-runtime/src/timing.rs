@@ -23,7 +23,7 @@ pub struct Plan {
 fn typical_ms(phone: &str) -> f64 {
     match phone {
         "S" | "SH" | "F" | "ZH" => 92.,
-        "TH" => 63.,
+        "TH" => 76.,
         "TR" | "DR" => 110.,
         "JH" | "CH" | "Z" | "NG" => 90.,
         "P" | "T" | "K" => 69.,
@@ -35,9 +35,9 @@ fn typical_ms(phone: &str) -> f64 {
 
 fn emphasis(phone: &str) -> f32 {
     match phone {
-        "TH" => 0.81,
+        "DH" => 1.1,
         "D" | "B" | "G" | "DR" => 1.55,
-        "T" | "P" | "K" | "TR" | "DH" | "F" | "V" => 1.3,
+        "T" | "P" | "K" | "TR" | "F" | "V" => 1.3,
         "S" | "SH" | "Z" | "ZH" | "CH" | "JH" | "HH" => 1.09,
         _ => 1.,
     }
@@ -109,9 +109,6 @@ impl Plan {
             }
             for (i, (phone, d)) in sounds.iter().zip(lengths).enumerate() {
                 if i > 0 {
-                    if phone == "TH" {
-                        out.dental[at..at + d].fill(1.);
-                    }
                     let factor = emphasis(phone);
                     for v in &mut out.gain[at..at + d] {
                         *v *= factor;
@@ -153,6 +150,27 @@ impl Group {
                 0.75 * learned.clamp(nominal * 0.6, nominal * 1.55) + 0.25 * nominal
             } else {
                 nominal
+            };
+            // A hiss or doubled contact can consume most of a short group.
+            // Reserve more of the available time for the stop or glide.
+            let adjacent = |phone: &str| phone == p || matches!((p.as_str(), phone), ("TH", "DH") | ("DH", "TH"));
+            let touching = i > 1 && adjacent(&phones[i - 1]) || phones.get(i + 1).is_some_and(|next| adjacent(next));
+            let target = if touching {
+                target * 0.65
+            } else if p == "R" && phones[i - 1] == "TH" {
+                // Let the liquid emerge after the brief dental contact.
+                target.max(nominal * 1.45)
+            } else if p == "TH" && phones.get(i + 1).is_some_and(|next| next == "R") {
+                target.min(nominal * 0.79)
+            } else if self.count > 2 && self.silence.is_none() {
+                match p.as_str() {
+                    "S" | "SH" | "Z" | "F" | "V" => target.min(nominal * 0.84),
+                    "B" | "D" | "G" => target.max(nominal * 1.35),
+                    "T" | "K" | "P" | "R" | "L" | "W" | "TH" => target.clamp(nominal, nominal * 1.15),
+                    _ => target,
+                }
+            } else {
+                target
             };
             extra.push((target - 1.).max(0.));
         }

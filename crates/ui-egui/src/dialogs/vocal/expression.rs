@@ -6,6 +6,7 @@ use crate::localization::text;
 use crate::widgets::checkbox;
 use egui::{Button, Slider, Ui};
 use soundcraft_engine::cmd::{Expression, NoteExpression, NoteVibrato, Syllable, Tone};
+use soundcraft_midi::note_name;
 
 #[derive(Clone, Debug)]
 pub(super) struct Panel {
@@ -24,7 +25,13 @@ impl Panel {
         self.point = 0;
     }
 
-    pub fn check_notes(&mut self, ui: &mut Ui, count: usize) -> bool {
+    pub fn check_notes(&mut self, ui: &mut Ui, notes: &[u8]) -> bool {
+        if let Err(err) = notes.iter().try_for_each(|&p| self.data.sung_pitch(p).map(|_| ())) {
+            let label = ui.label(text(err));
+            ui.ctx().accesskit_node_builder(label.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            return false;
+        }
+        let count = notes.len();
         if self.data.notes.keys().next_back().is_none_or(|&n| n <= count) {
             return true;
         }
@@ -38,7 +45,7 @@ impl Panel {
     pub fn show(
         &mut self,
         ui: &mut Ui,
-        notes: &Result<Vec<String>, String>,
+        notes: &Result<Vec<u8>, String>,
         parts: &Result<Vec<Syllable>, String>,
         glide: &mut u32,
         depth: &mut u32,
@@ -58,7 +65,21 @@ impl Panel {
                 self.data.tone = Tone::default();
             }
         });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(Slider::new(&mut self.data.register, -12..=12).suffix(text(" st")).text(text("Vocal register")))
+                .on_hover_text(text("Transpose the voice in semitones. The MIDI clip and accompaniment stay unchanged."));
+            if ui.button(text("Original pitch")).clicked() {
+                self.data.register = 0;
+            }
+            if let (Some(&lo), Some(&hi)) = (notes.iter().min(), notes.iter().max())
+                && let (Ok(a), Ok(b)) = (self.data.sung_pitch(lo), self.data.sung_pitch(hi))
+            {
+                let line = ui.label(crate::localized_format!("Sung range {}–{}", note_name(a), note_name(b)));
+                ui.ctx().accesskit_node_builder(line.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            }
+        });
         tone_controls(ui, &mut self.data.tone, false);
+        ui.label(text("To darken the voice in the same key, lower Formant and keep Vocal register at 0."));
         super::phrasing(ui, glide, Some(depth));
         ui.separator();
         self.select_note(ui, notes, parts);
@@ -77,7 +98,7 @@ impl Panel {
         true
     }
 
-    fn select_note(&mut self, ui: &mut Ui, notes: &[String], parts: &[Syllable]) {
+    fn select_note(&mut self, ui: &mut Ui, notes: &[u8], parts: &[Syllable]) {
         self.index = self.index.min(notes.len() - 1);
         let prev = self.index;
         ui.horizontal_wrapped(|ui| {
@@ -91,7 +112,7 @@ impl Panel {
                     label = label.chars().take(17).collect();
                     label.push('…');
                 }
-                format!("{}   {}    {}{}", i + 1, notes[i], label, mark)
+                format!("{}   {}    {}{}", i + 1, note_name(notes[i]), label, mark)
             };
             egui::ComboBox::from_label(text("Note")).width(210.).selected_text(label(self.index)).show_ui(ui, |ui| {
                 for i in 0..notes.len() {
@@ -108,8 +129,12 @@ impl Panel {
                 self.data.notes.remove(&(self.index + 1));
             }
         });
-        let detail =
-            crate::localized_format!("Note {} of {}   ·   {}   ·   {}", self.index + 1, notes.len(), notes[self.index], parts[self.index].phones());
+        let midi = notes[self.index];
+        let pitch = match self.data.sung_pitch(midi) {
+            Ok(p) if p != midi => crate::localized_format!("MIDI {}   ·   Sung {}", note_name(midi), note_name(p)),
+            _ => note_name(midi),
+        };
+        let detail = crate::localized_format!("Note {} of {}   ·   {}   ·   {}", self.index + 1, notes.len(), pitch, parts[self.index].phones());
         let line =
             ui.label(if self.data.notes.contains_key(&(self.index + 1)) { crate::localized_format!("{}   ·   Edited", detail) } else { detail });
         if prev != self.index {

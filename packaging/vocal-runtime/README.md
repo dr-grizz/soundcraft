@@ -45,6 +45,10 @@ This checks inventory and required paths. A render tests the actual tensor signa
 
 A compatible `dsdur` model receives groups from one vowel to the next, with the next onset at the end of the previous group. This puts consonants ahead of the beat. Each group keeps a fixed frame count. Predicted durations are normalized, bounded and rounded cumulatively to give each phone time. If duration prediction is absent, the worker uses English timing rules. `--inspect` checks phonemes across the active model inventories before the host selects additional English symbols.
 
+The host sends transposed note numbers and frequency curves together. The worker shortens repeated consonant contacts, reserves time for R after TH and limits the length of hissing sounds in consonant clusters. Adjacent identical consonants share a single articulation.
+
+After the vocoder, the worker uses the same phoneme boundaries to soften the upper frequencies of TH and mix in filtered air. DH retains the singer’s low harmonics, which modulate a quieter layer of air. Weak stop releases in clusters receive a short burst only when their high-frequency energy is low. The levels follow the surrounding audio and the note gain envelope. The noise seed depends on the sample position. Neural inference can still vary between takes.
+
 The optional `dspitch` path supports note-duration models without a separate rest tensor. The worker blends a bounded deviation from the underlying MIDI pitch only around glides. Drawn pitch and vibrato remain in the input contour. The voicebank's `dsvariance` path follows that contour. The tested CHiAKi configuration uses 10 pitch, 40 variance and 20 acoustic inference steps.
 
 ## SoulX-Singer
