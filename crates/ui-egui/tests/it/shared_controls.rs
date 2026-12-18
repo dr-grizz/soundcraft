@@ -104,33 +104,40 @@ fn tool_and_record_buttons_handle_keyboard_disabled_state_and_cancelled_clicks()
 
 #[test]
 fn toolbar_keyboard_activation_changes_tools_without_transport_or_marker_actions() {
-    let app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
-    let mut h =
-        Harness::builder().with_context_setup(soundcraft_ui_egui::framework::install_headless).with_size(vec2(1600.0, 1000.0)).build_ui_state(
-            |ui, app: &mut SoundApp| {
-                app.logic(&ui.ctx().clone());
-                app.ui(ui);
-            },
-            app,
-        );
-    h.run_steps(5);
-    h.get_by_label("Trim (F6)").click();
-    h.run_steps(3);
-    assert_eq!(h.state().engine.session().edit.tool, soundcraft_model::Tool::Trim);
-    let markers = h.state().engine.session().markers.len();
-    let pencil = format!("Pencil ({})", soundcraft_ui_egui::shortcuts::display_shortcut("Cmd+6", cfg!(target_os = "macos")));
-    for (label, tool, key) in
-        [(pencil.as_str(), soundcraft_model::Tool::Pencil, Key::Enter), ("Grabber (F8)", soundcraft_model::Tool::Grabber, Key::Space)]
-    {
-        h.get_by_label(label).focus();
-        h.run_steps(2);
-        assert!(h.get_by_label(label).is_focused());
-        h.key_press(key);
+    use egui::os::OperatingSystem::{Mac, Nix, Windows};
+    // The harness defaults to Nix even on macOS. Drive the platform that
+    // supplies the accessible shortcut instead of inferring it from the host.
+    for (os, pencil) in [(Mac, "Pencil (Cmd+6)"), (Windows, "Pencil (Ctrl+6)"), (Nix, "Pencil (Ctrl+6)")] {
+        let app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+        let mut h = Harness::builder()
+            .with_os(os)
+            .with_context_setup(soundcraft_ui_egui::framework::install_headless)
+            .with_size(vec2(1600.0, 1000.0))
+            .build_ui_state(
+                |ui, app: &mut SoundApp| {
+                    app.logic(&ui.ctx().clone());
+                    app.ui(ui);
+                },
+                app,
+            );
+        h.run_steps(5);
+        h.get_by_label("Trim (F6)").click();
         h.run_steps(3);
-        assert_eq!(h.state().engine.session().edit.tool, tool);
-        assert!(!h.state().engine.transport.playing);
-        assert!(!h.state().engine.transport.recording);
-        assert_eq!(h.state().engine.session().markers.len(), markers);
+        assert_eq!(h.state().engine.session().edit.tool, soundcraft_model::Tool::Trim);
+        let markers = h.state().engine.session().markers.len();
+        for (label, tool, key) in
+            [(pencil, soundcraft_model::Tool::Pencil, Key::Enter), ("Grabber (F8)", soundcraft_model::Tool::Grabber, Key::Space)]
+        {
+            h.get_by_label(label).focus();
+            h.run_steps(2);
+            assert!(h.get_by_label(label).is_focused());
+            h.key_press(key);
+            h.run_steps(3);
+            assert_eq!(h.state().engine.session().edit.tool, tool);
+            assert!(!h.state().engine.transport.playing);
+            assert!(!h.state().engine.transport.recording);
+            assert_eq!(h.state().engine.session().markers.len(), markers);
+        }
     }
 }
 

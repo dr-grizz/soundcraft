@@ -33,7 +33,9 @@ pub fn show(app: &mut SoundApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.spacing_mut().item_spacing.x = 8.0;
+                // Leave room for the clear-solos column at laptop widths.
+                // Each group also has its own inset around the controls.
+                ui.spacing_mut().item_spacing.x = 4.0;
                 edit_modes(app, ui);
                 zoom_group(app, ui);
                 tools(app, ui);
