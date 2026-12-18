@@ -380,6 +380,42 @@ fn lyrics_follow_the_editor_clip_and_can_be_applied_by_keyboard_without_a_bank()
 }
 
 #[test]
+fn darker_in_original_key_restores_pitch_and_keeps_other_expression_edits() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    let track = app.run("track.new", json!({"kind":"midi"})).unwrap()["tracks"][0].clone();
+    let clip = app.run("midi.new_clip", json!({"track":track,"length":48000})).unwrap()["clip"].clone();
+    for start in [0, 960] {
+        app.run("midi.note_add", json!({"clip":clip,"start_ticks":start,"pitch":60,"length_ticks":960})).unwrap();
+    }
+    let expression = json!({"register":-4,"tone":{"formant":0.0,"breathiness":14},"notes":{"1":{
+        "tone":{"formant":1.0,"breathiness":25},"pitch_cents":[-30,-10,0,0,0,5,0,-5,0],
+        "vibrato":{"depth_cents":25,"rate_hz":5.2,"start_pct":35}
+    }}});
+    app.run("vocal.lyrics", json!({"clip":clip,"lyrics":"three through","expression":expression})).unwrap();
+    let saved = app.run("vocal.preview", json!({"clip":clip})).unwrap();
+    app.run("edit.select", json!({"tracks":[track],"clips":[clip]})).unwrap();
+    menus::invoke_menu(&mut app, "vocal.render", "Render Vocal");
+    let mut h = harness(app);
+    enter_on(&mut h, "Vocal Expression");
+    enter_on(&mut h, "Darker in original key");
+    h.get_by_label("Original key · Formant −2.5 st on all notes");
+    enter_on(&mut h, "Apply expression");
+    let applied = h.state_mut().run("vocal.preview", json!({"clip":clip})).unwrap();
+    for row in applied["syllables"].as_array().unwrap() {
+        assert_eq!(row["sung_pitch"], row["pitch"]);
+    }
+    let mut expected = saved["expression"].clone();
+    expected.as_object_mut().unwrap().remove("register");
+    for tone in ["/tone/formant", "/notes/1/tone/formant"] {
+        *expected.pointer_mut(tone).unwrap() = json!(-2.5);
+    }
+    assert_eq!(applied["expression"], expected);
+    assert!(h.state_mut().engine.undo());
+    let restored = h.state_mut().run("vocal.preview", json!({"clip":clip})).unwrap();
+    assert_eq!(restored["expression"], saved["expression"]);
+}
+
+#[test]
 fn a_keyboard_pitch_edit_and_vibrato_override_follow_only_the_chosen_note() {
     let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
     let track = app.run("track.new", json!({"kind":"midi"})).unwrap()["tracks"][0].clone();

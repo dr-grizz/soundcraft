@@ -63,6 +63,7 @@ In **Lyrics…**, match the English syllables to the MIDI notes. Click a note nu
 
 - **Vocal register** moves the sung melody by up to an octave in whole semitones. Try −4 for a lower solo take. The MIDI clip, accompaniment and existing audio stay at their original pitches. Use −12 for the same notes an octave lower if they fit the singer’s range. **Original pitch** resets the offset to zero. The sung range shows the resulting notes before bends and vibrato.
 - **Formant** shifts the vowel resonances by up to four semitones in either direction. Start around −1 for a darker sound or +1 for a brighter sound. The MIDI pitch stays the same.
+- **Darker in original key** sets **Vocal register** to 0 and **Formant** to −2.5 st for the clip and every note with a tone override. It preserves breathiness, bends and vibrato. Choose **Render** to hear a new take.
 - **Breathiness** blends filtered noise into the vowel, following its volume. Try 10–15% first. **Override tone** gives the selected note its own formant and breathiness. Clear it to use the clip settings again.
 - **Pitch curve** spans the vowel from start to finish. Its nine points bend the melody by up to 200 cents either way. A semitone is 100 cents. Drag a point vertically, use the value field, or Tab to a point and press ↑ or ↓ for one cent. Hold Shift for ten cents. Double-click a point to zero it. **Scoop**, **Fall** and **Flat** replace the entire curve. The graph shows the manual bend. Glide and vibrato are added during rendering.
 - **Override vibrato** gives the note a depth from 0 to 100 cents, a rate from 2 to 10 Hz and a start from 0 to 95% of the vowel. Try 30 cents at 5.3 Hz starting 35% into a long last note. Zero depth turns off vibrato on this note even with clip vibrato turned up.
@@ -91,7 +92,9 @@ This version supports English ARPAbet banks with a local ONNX acoustic model and
 
 Choose **DiffSinger · CHiAKi** under **Voices**, set **Voice conversion** to **Off**, and use **Check voicebank**. For automatic words, longer notes separate the stop and R in “drift” and “truth” when the bank has both sounds. Faster notes can use the bank’s combined `DR` and `TR` sounds. The singer can also use an unstressed `AX` (schwa). The check shows the sounds selected for that singer.
 
-Compare “thin” with “sin” and “then” with “den.” The unvoiced `TH` uses a softer stream of air than S. The voiced `DH` keeps the singer’s low harmonics. Bracketed pronunciations stay literal, so you can type `[TH IH N]` for “thin” or `[DH EH N]` for “then.” Listen to “three,” “soft winds” and “drift through” for the balance of consonants at word boundaries.
+Compare “thin” with “sin” and “then” with “den.” The unvoiced `TH` uses a softer stream of air than S. The voiced `DH` keeps the singer’s low harmonics. Bracketed pronunciations stay literal, so you can type `[TH IH N]` for “thin” or `[DH EH N]` for “then.”
+
+Try “three” and “free” on the same note. In “three” (`TH R IY`) and “through” (`TH R UW`), the singer gives the R more time by shortening a long TH and tapering the hiss into the R. This keeps the vowel on the beat. The F in “free” keeps its own timing and sound.
 
 Consonants can begin just before the beat so the vowel arrives on time. If a clip starts directly on the first note, the attack stays inside that note. A plus sign extends one vowel across connected notes. Use a longer note to give a dense cluster room.
 

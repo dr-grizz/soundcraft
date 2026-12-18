@@ -258,6 +258,20 @@ mod tests {
     }
 
     #[test]
+    fn a_long_predicted_th_yields_to_r_without_delaying_the_vowel() {
+        for vowel in ["IY", "UW"] {
+            let line = line(vec![Note { phones: format!("TH R {vowel}"), nucleus: 2, ..note(12000, 36000) }]);
+            let f = Frames::build(line, 48000, 480, |_| Ok(Some(vec![1., 20., 1., 1., 1.]))).unwrap();
+            let th = onset(&f, "TH");
+            let r = onset(&f, "R");
+            let beat = onset(&f, vowel);
+            assert_eq!(beat, f.offset / 480 + 25);
+            assert!(th < r && r - th < (beat - r) / 2);
+            assert_eq!(f.durations.iter().sum::<i64>() as usize, f.f0.len());
+        }
+    }
+
+    #[test]
     fn connected_words_share_one_dental_and_leave_room_for_r() {
         let pair = |release: &str, attack: &str, nucleus| {
             render(vec![

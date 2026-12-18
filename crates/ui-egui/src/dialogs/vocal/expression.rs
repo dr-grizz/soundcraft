@@ -59,8 +59,22 @@ impl Panel {
             return false;
         }
         ui.spacing_mut().item_spacing = egui::vec2(8., 6.);
+        const DARK_FORMANT: f32 = -2.5;
         ui.horizontal_wrapped(|ui| {
             ui.strong(text("Clip settings"));
+            if ui
+                .button(text("Darker in original key"))
+                .on_hover_text(text(
+                    "Set Vocal register to 0 and Formant to −2.5 st for the clip and every note override. Keep breathiness, bends and vibrato.",
+                ))
+                .clicked()
+            {
+                self.data.register = 0;
+                self.data.tone.formant = DARK_FORMANT;
+                for tone in self.data.notes.values_mut().filter_map(|note| note.tone.as_mut()) {
+                    tone.formant = DARK_FORMANT;
+                }
+            }
             if ui.small_button(text("Reset tone")).clicked() {
                 self.data.tone = Tone::default();
             }
@@ -79,7 +93,15 @@ impl Panel {
             }
         });
         tone_controls(ui, &mut self.data.tone, false);
-        ui.label(text("To darken the voice in the same key, lower Formant and keep Vocal register at 0."));
+        let dark = self.data.register == 0
+            && self.data.tone.formant == DARK_FORMANT
+            && self.data.notes.values().all(|note| note.tone.is_none_or(|t| t.formant == DARK_FORMANT));
+        let description = ui.label(if dark {
+            text("Original key · Formant −2.5 st on all notes")
+        } else {
+            text("To darken the voice in the same key, lower Formant and keep Vocal register at 0.")
+        });
+        ui.ctx().accesskit_node_builder(description.id, |node| node.set_live(egui::accesskit::Live::Polite));
         super::phrasing(ui, glide, Some(depth));
         ui.separator();
         self.select_note(ui, notes, parts);

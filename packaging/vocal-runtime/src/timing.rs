@@ -188,6 +188,17 @@ impl Group {
             result.push(n);
             sum = next;
         }
+        // In "three" and "through", keep the combined pickup but let the
+        // R start voicing early. Transfer whole frames only after rounding
+        // so the preceding release and the vowel beat stay in place.
+        let contact = ((fps * 0.044).round() as usize).max(1);
+        for (i, pair) in phones.windows(2).enumerate().skip(1) {
+            if pair == ["TH", "R"] {
+                let transfer = result[i].saturating_sub(contact);
+                result[i] -= transfer;
+                result[i + 1] += transfer;
+            }
+        }
         result
     }
 }

@@ -45,7 +45,9 @@ This checks inventory and required paths. A render tests the actual tensor signa
 
 A compatible `dsdur` model receives groups from one vowel to the next, with the next onset at the end of the previous group. This puts consonants ahead of the beat. Each group keeps a fixed frame count. Predicted durations are normalized, bounded and rounded cumulatively to give each phone time. If duration prediction is absent, the worker uses English timing rules. `--inspect` checks phonemes across the active model inventories before the host selects additional English symbols.
 
-The host sends transposed note numbers and frequency curves together. The worker shortens repeated consonant contacts, reserves time for R after TH and limits the length of hissing sounds in consonant clusters. Adjacent identical consonants share a single articulation.
+The host sends transposed note numbers and frequency curves together. The worker shortens repeated consonant contacts and limits the length of hissing sounds in consonant clusters. Adjacent identical consonants share a single articulation.
+
+For adjacent `TH R` sounds, the worker transfers any TH frames beyond about 44 ms to R after rounding durations. This preserves the start of the consonant pair and the following vowel. The air from TH fades early in R. The high-frequency cut fades out over at most 24 ms or half of R, whichever is shorter. This treatment skips `F R`, `DH R` and pairs separated by a pause.
 
 After the vocoder, the worker uses the same phoneme boundaries to soften the upper frequencies of TH and mix in filtered air. DH retains the singer’s low harmonics, which modulate a quieter layer of air. Weak stop releases in clusters receive a short burst only when their high-frequency energy is low. The levels follow the surrounding audio and the note gain envelope. The noise seed depends on the sample position. Neural inference can still vary between takes.
 

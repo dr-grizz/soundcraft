@@ -52,6 +52,37 @@ fn dental(section: &mut [f32], voiced: bool, rate: usize, seed: u32, level: f32)
     }
 }
 
+// TH before R has a short dental contact. Fade the high cut across
+// the handoff so the vocoder's residual hiss doesn't reappear on the
+// first voiced frame. The air itself ends much sooner than the filter.
+fn dental_r(section: &mut [f32], contact: usize, rate: usize, seed: u32, level: f32) {
+    let tail = section.len() - contact;
+    let air_len = contact + tail / 3;
+    let noise = air(air_len, rate, seed, 4500.);
+    let strength = level * 0.125 / rms(&noise).max(1e-6);
+    let alpha = pole(1250., rate);
+    let mut low = 0.;
+    // Carry some of the singer's midrange into R, especially before a rounded vowel.
+    let alpha2 = pole(1800., rate);
+    let mut bass = 0.;
+    let fade = (rate as f32 * 0.006).min(contact as f32 * 0.3);
+    for (i, x) in section.iter_mut().enumerate() {
+        low += alpha * (*x - low);
+        bass += alpha2 * (low - bass);
+        let t = (i as f32 / fade).min(1.);
+        let w = t * t * (3. - 2. * t);
+        let u = i.saturating_sub(contact - 1) as f32 / tail as f32;
+        let hiss = if i < air_len {
+            let a = i as f32 / air_len as f32;
+            noise[i] * strength * (std::f32::consts::PI * a * a).sin()
+        } else {
+            0.
+        };
+        let blend = 1. - u * u * (3. - 2. * u);
+        *x += w * (blend * (0.88 * (low - *x) + 0.9 * (low - bass)) + hiss);
+    }
+}
+
 // A weak stop in a cluster can disappear behind a fricative. Reinforce
 // just its release, tapering off when the model already supplies a burst.
 fn release(section: &mut [f32], center: f32, rate: usize, seed: u32, level: f32) {
@@ -100,8 +131,15 @@ pub fn shape(samples: &mut [f32], f: &Frames, rate: usize, hop: usize) {
         if level < 1e-6 {
             continue;
         }
-        let section = &mut samples[first..end];
         let seed = (first as u32).wrapping_mul(0x71ab_49c5) | 1;
+        if p == "TH" && f.phones.get(index + 1).is_some_and(|s| s == "R") {
+            let tail = (f.durations[index + 1] as usize * hop / 2).min(rate * 24 / 1000).min(samples.len() - end);
+            if tail > 0 {
+                dental_r(&mut samples[first..end + tail], end - first, rate, seed, level);
+                continue;
+            }
+        }
+        let section = &mut samples[first..end];
         if matches!(p, "TH" | "DH") {
             dental(section, p == "DH", rate, seed, level);
         } else if neighbor(index.saturating_sub(1)) || neighbor(index + 1) {
@@ -126,6 +164,28 @@ mod tests {
             f.durations.push(6);
         }
         f
+    }
+
+    #[test]
+    fn three_softens_the_hiss_into_r_but_free_and_a_detached_r_are_unchanged() {
+        for (rate, hop) in [(16000, 128), (44100, 512), (96000, 1024)] {
+            let span = 6 * hop;
+            let original: Vec<_> = (0..span * 4).map(|i| if i % 2 == 0 { 0.08 } else { -0.08 }).collect();
+            let render = |words: &[&str]| {
+                let mut samples = original.clone();
+                shape(&mut samples, &phrase(words), rate, hop);
+                samples
+            };
+            let three = render(&["TH", "R", "IY", "SP"]);
+            let free = render(&["F", "R", "IY", "SP"]);
+            assert_eq!(free, original);
+            assert!(rms(&three[span..span + hop]) < rms(&free[span..span + hop]));
+            assert_eq!(&three[span + span / 2..], &original[span + span / 2..]);
+            let separate = render(&["TH", "SP", "R", "UW"]);
+            assert_eq!(&separate[span..], &original[span..]);
+            let voiced = render(&["DH", "R", "UW", "SP"]);
+            assert_eq!(&voiced[span..], &original[span..]);
+        }
     }
 
     #[test]
