@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "soundcraft-diffsinger"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["load-dynamic"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10"
+
+[lints.rust]
+unsafe_code = "forbid"

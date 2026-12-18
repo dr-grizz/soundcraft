@@ -49,6 +49,14 @@ impl Note {
         self.vibrato.depth_cents = f64::from(depth.min(60)) * ((ms - 320.0) / 240.0).clamp(0.0, 1.0);
     }
 
+    /// Frequency at a normalized position in a scored syllable, including the
+    /// same manual curve and vibrato used by the sample renderer.
+    pub fn sung_hz(&self, position: f64, rate: u32) -> f64 {
+        let duration = self.end.saturating_sub(self.start) as f64 * 1000. / rate.max(1) as f64;
+        let t = position.clamp(0., 1.);
+        self.hz(t * duration, duration, t, duration)
+    }
+
     pub(crate) fn hz(&self, ms: f64, duration: f64, progress: f64, sustain_ms: f64) -> f64 {
         // The custom curve and vibrato span the voiced portion only, even on
         // syllables with long consonants. Keep score and automatic timing intact.

@@ -406,3 +406,21 @@ fn a_keyboard_pitch_edit_and_vibrato_override_follow_only_the_chosen_note() {
     assert!(notes["2"]["vibrato"]["rate_hz"].is_number());
     assert_eq!(h.state().engine.session().tracks.len(), 1);
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn keyboard_voice_management_without_a_melody_does_not_render_or_edit_the_session() {
+    let mut app = SoundApp::new(soundcraft_engine::Engine::default(), None, Services::default());
+    menus::invoke_menu(&mut app, "vocal.render", "Render Vocal");
+    let mut h = harness(app);
+    enter_on(&mut h, "Voices");
+    enter_on(&mut h, "Create profile");
+    h.get_by_role_and_label(Role::TextInput, "Library name");
+    h.get_by_role_and_label(Role::TextInput, "Recording");
+    enter_on(&mut h, "Add singer");
+    h.get_by_role_and_label(Role::TextInput, "Singer file");
+    assert_eq!(h.state().dialogs.open_name(), Some("vocal"));
+    enter_on(&mut h, "Cancel");
+    assert_eq!(h.state().dialogs.open_name(), None);
+    assert!(h.state().engine.session().tracks.is_empty());
+}

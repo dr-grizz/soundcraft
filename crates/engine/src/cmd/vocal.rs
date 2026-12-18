@@ -1,7 +1,11 @@
 //! Offline vocal rendering. Only the final placement mutates the session.
 mod lyrics;
+#[cfg(any(unix, windows))]
+mod neural;
 #[cfg(test)]
 mod tests;
+#[cfg(any(unix, windows))]
+mod voices;
 use super::{CommandSpec, MAX_POSITION, always, bad, clip_id, position_param, str_param};
 use crate::{Engine, EngineError, Result, cmd, io};
 use craft_audio::{AudioBuffer, DecodeOptions};
@@ -21,12 +25,14 @@ const MAX_SAMPLE_VALUES: usize = 12_000_000;
 
 pub fn specs() -> Vec<CommandSpec> {
     let mut list = lyrics::specs();
+    #[cfg(any(unix, windows))]
+    list.extend(voices::specs());
     list.push(cmd!(
         "vocal.render",
         "Render Vocal...",
         ["File", "Import"],
         None,
-        "{oto, ust} or {oto, clip, lyrics?, overrides?, vibrato_cents?, expression?} or {oto, clip, aliases: [string]}. Render a UST, English line or exact aliases. Defaults to saved lyrics. Optional at and transition_ms (0..160). English lines are saved with the take.",
+        "{oto, ust} or {oto, clip, lyrics?, overrides?, vibrato_cents?, expression?} or {oto, clip, aliases: [string]}. Render a UST, English line or exact aliases. Defaults to saved lyrics. Optional at and transition_ms (0..160). English lines are saved with the take. Desktop English MIDI may replace oto with diffsinger or soulx (installed name). Optional convert selects a personal reference after rendering.",
         always,
         render
     ));
@@ -107,7 +113,9 @@ fn sample(root: &Path, file: &str, rate: u32) -> Result<Vec<f32>> {
 pub struct VocalRequest {
     rate: u32,
     at: i64,
-    oto: String,
+    oto: Option<String>,
+    #[cfg(any(unix, windows))]
+    voice: voices::Choice,
     score: Score,
     transition_ms: u32,
     line: Option<Line>,
@@ -137,8 +145,16 @@ pub struct PreparedVocal {
 
 pub fn vocal_request(e: &Engine, p: &Value) -> Result<VocalRequest> {
     let rate = e.session().sample_rate.hz();
-    let oto = str_param(p, "oto").ok_or_else(|| bad(ID, "expected an oto.ini path"))?;
-    crate::file_access::check_read(oto).map_err(EngineError::Io)?;
+    let oto = str_param(p, "oto").map(str::to_owned);
+    if let Some(path) = &oto {
+        crate::file_access::check_read(path).map_err(EngineError::Io)?;
+    }
+    #[cfg(any(unix, windows))]
+    let voice = voices::Choice::read(p)?;
+    #[cfg(not(any(unix, windows)))]
+    if oto.is_none() || p.get("convert").is_some() || p.get("soulx").is_some() || p.get("diffsinger").is_some() {
+        return Err(bad(ID, "Neural vocals require the desktop app"));
+    }
     let mut line = None;
     let english = p.get("lyrics").is_some() || p.get("overrides").is_some() || p.get("vibrato_cents").is_some() || p.get("expression").is_some();
     let (score, origin) = match (p.get("ust"), p.get("clip")) {
@@ -168,7 +184,19 @@ pub fn vocal_request(e: &Engine, p: &Value) -> Result<VocalRequest> {
         return Err(bad(ID, "expected a nonnegative score position within the timeline"));
     }
     let transition_ms = lyrics::transition(p, line.as_ref().map_or(DEFAULT_GLIDE_MS, |l| l.current.transition_ms))?;
-    Ok(VocalRequest { rate, at, oto: oto.into(), score, line, transition_ms })
+    if oto.is_none() && line.is_none() {
+        return Err(bad(ID, "Use English MIDI lyrics with a neural singer"));
+    }
+    Ok(VocalRequest {
+        rate,
+        at,
+        oto,
+        #[cfg(any(unix, windows))]
+        voice,
+        score,
+        line,
+        transition_ms,
+    })
 }
 
 impl VocalRequest {
@@ -182,18 +210,34 @@ impl VocalRequest {
             }
             Score::Midi(notes) => notes.clone(),
         };
-        let path = io::canonical_path(&self.oto)?;
-        let root = path.parent().ok_or_else(|| bad(ID, "expected an oto.ini file"))?;
-        let bank = io::read_bounded_inside(&path, root, MAX_BANK)?;
-        let approximated = match &self.line {
-            Some(line) => line.current.apply(&mut notes, &bank, rate)?,
-            None => 0,
-        };
-        let take =
-            soundcraft_vocal::render_with_transition(&notes, &bank, rate, usize::try_from(at).unwrap_or(usize::MAX), self.transition_ms, |file| {
-                sample(root, file, rate).map_err(|err| err.to_string())
-            })
+        let (take, approximated) = if let Some(oto) = &self.oto {
+            let path = io::canonical_path(oto)?;
+            let root = path.parent().ok_or_else(|| bad(ID, "expected an oto.ini file"))?;
+            let bank = io::read_bounded_inside(&path, root, MAX_BANK)?;
+            let approximated = match &self.line {
+                Some(line) => line.current.apply(&mut notes, &bank, rate)?,
+                None => 0,
+            };
+            let take = soundcraft_vocal::render_with_transition(
+                &notes,
+                &bank,
+                rate,
+                usize::try_from(at).unwrap_or(usize::MAX),
+                self.transition_ms,
+                |file| sample(root, file, rate).map_err(|err| err.to_string()),
+            )
             .map_err(|err| bad(ID, err))?;
+            (take, approximated)
+        } else {
+            #[cfg(any(unix, windows))]
+            {
+                (neural::sing(&self, &mut notes)?, 0)
+            }
+            #[cfg(not(any(unix, windows)))]
+            return Err(bad(ID, "Missing voicebank"));
+        };
+        #[cfg(any(unix, windows))]
+        let take = if let Some(profile) = &self.voice.convert { neural::convert(take, rate, profile)? } else { take };
         let start = at - take.preroll as i64;
         if start.saturating_add(take.samples.len() as i64) > MAX_POSITION {
             return Err(bad(ID, "render extends past the end of the timeline"));
@@ -210,11 +254,17 @@ fn render(e: &mut Engine, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad(ID, "the vocal score changed during rendering. Render again to use the current notes")),
         None => request.prepare()?,
     };
-    let mut result = io::place_import(e, "Vocal.wav", (FileFormat::Wav, 0), take.audio, None, None, take.start)?;
+    #[cfg(any(unix, windows))]
+    let name = take.request.voice.take_name();
+    #[cfg(not(any(unix, windows)))]
+    let name = String::from("Vocal.wav");
+    let mut result = io::place_import(e, &name, (FileFormat::Wav, 0), take.audio, None, None, take.start)?;
     if let Some(line) = take.request.line {
         line.current.store(e, line.clip)?;
         result["approximated"] = json!(take.approximated);
     }
+    #[cfg(any(unix, windows))]
+    take.request.voice.describe(&mut result);
     result["transition_ms"] = json!(take.request.transition_ms);
     result["start"] = json!(take.start);
     result["notes"] = json!(take.notes);

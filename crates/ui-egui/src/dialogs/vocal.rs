@@ -1,4 +1,6 @@
 mod expression;
+mod library;
+pub(super) use library::Selection;
 
 use super::{SoundApp, buttons_enabled, unicode};
 use crate::localization::text;
@@ -12,13 +14,14 @@ use soundcraft_time::Samples;
 enum Input {
     English,
     Expression,
+    Voices,
     Aliases,
     Ust,
 }
 
 impl Input {
     fn english(self) -> bool {
-        matches!(self, Self::English | Self::Expression)
+        matches!(self, Self::English | Self::Expression | Self::Voices)
     }
 }
 
@@ -39,6 +42,7 @@ pub struct VocalForm {
     transition_ms: u32,
     vibrato_cents: u32,
     panel: expression::Panel,
+    library: library::Library,
     checked: Option<Result<Value, String>>,
 }
 
@@ -91,8 +95,14 @@ impl VocalForm {
             transition_ms,
             vibrato_cents,
             panel,
+            library: library::Library::default(),
             checked: None,
         }
+    }
+
+    pub(super) fn with_selection(mut self, selection: &Selection) -> Self {
+        self.library.selected = selection.clone();
+        self
     }
 
     fn source(&mut self, ui: &mut egui::Ui) {
@@ -100,6 +110,9 @@ impl VocalForm {
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.mode, Input::English, text("English lyrics"));
                 ui.selectable_value(&mut self.mode, Input::Expression, text("Vocal Expression"));
+                if cfg!(any(unix, windows)) {
+                    ui.selectable_value(&mut self.mode, Input::Voices, text("Voices"));
+                }
                 ui.selectable_value(&mut self.mode, Input::Aliases, text("Sample aliases"));
                 ui.selectable_value(&mut self.mode, Input::Ust, text("UST file"));
             });
@@ -107,6 +120,12 @@ impl VocalForm {
                 ui.strong(name);
             }
         } else {
+            if cfg!(any(unix, windows)) {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.mode, Input::Ust, text("UST file"));
+                    ui.selectable_value(&mut self.mode, Input::Voices, text("Voices"));
+                });
+            }
             ui.label(text("Select a MIDI clip to edit lyrics or sing from the piano roll."));
         }
     }
@@ -232,7 +251,10 @@ impl VocalForm {
     }
 
     fn bank_check(&mut self, app: &mut SoundApp, ui: &mut egui::Ui, matched: bool) -> bool {
-        if ui.add_enabled(matched && !self.oto.trim().is_empty(), egui::Button::new(text("Check voicebank"))).clicked() {
+        if ui
+            .add_enabled(matched && (!self.library.selected.native() || !self.oto.trim().is_empty()), egui::Button::new(text("Check voicebank")))
+            .clicked()
+        {
             let result = app.run("vocal.preview", self.params());
             app.ui.status = match &result {
                 Ok(v) => bank_summary(v),
@@ -259,8 +281,29 @@ impl VocalForm {
     pub(super) fn show(&mut self, app: &mut SoundApp, ui: &mut egui::Ui, enter: bool) -> Option<(String, Value)> {
         ui.set_width((ui.ctx().content_rect().width() - 60.).clamp(350., 590.));
         self.source(ui);
+        if self.mode == Input::Voices && self.midi.is_none() {
+            self.library.show(ui, app, None);
+            if buttons_enabled(ui, "Done", enter && !ui.ctx().text_edit_focused(), true) {
+                app.dialogs.singer.clone_from(&self.library.selected);
+                return Some(("vocal.library".into(), json!({})));
+            }
+            return None;
+        }
         let mut matched = match self.mode {
             Input::English => self.line(ui),
+            Input::Voices => {
+                let old = self.library.selected.clone();
+                self.library.show(ui, app, self.midi.as_ref().map(|(id, _)| *id));
+                if self.library.selected != old {
+                    self.checked = None;
+                }
+                let matched =
+                    self.parts.as_ref().is_ok_and(|parts| self.notes.as_ref().is_ok_and(|notes| !notes.is_empty() && notes.len() == parts.len()));
+                if !matched {
+                    ui.label(text("Match the lyrics to the notes in English lyrics before rendering."));
+                }
+                matched
+            }
             Input::Expression => {
                 let limit = (ui.ctx().content_rect().height() - 280.).max(160.);
                 egui::ScrollArea::vertical()
@@ -288,13 +331,19 @@ impl VocalForm {
         {
             matched &= self.panel.check_notes(ui, notes.len());
         }
-        if self.mode != Input::Expression {
+        if !matches!(self.mode, Input::Expression | Input::Voices) {
             phrasing(ui, &mut self.transition_ms, (self.mode == Input::English).then_some(&mut self.vibrato_cents));
         }
-        let previous = self.oto.clone();
-        vocal_path(app, ui, "Voicebank (oto.ini)", "Browse bank…", "vocal.voicebank", &mut self.oto, self.studio_bank.as_deref());
-        if previous != self.oto {
-            self.checked = None;
+        let native = !self.mode.english() || self.library.selected.native();
+        if self.mode.english() && self.mode != Input::Voices && self.library.selected != Selection::default() {
+            ui.strong(self.library.selected.caption());
+        }
+        if native {
+            let previous = self.oto.clone();
+            vocal_path(app, ui, "Voicebank (oto.ini)", "Browse bank…", "vocal.voicebank", &mut self.oto, self.studio_bank.as_deref());
+            if previous != self.oto {
+                self.checked = None;
+            }
         }
         let mut apply = false;
         let mut available = true;
@@ -314,15 +363,20 @@ impl VocalForm {
             });
         }
         let enter = enter && !(self.mode.english() && ui.ctx().text_edit_focused());
-        let render = buttons_enabled(ui, "Render", enter, matched && available && !self.oto.trim().is_empty());
+        let render = buttons_enabled(ui, "Render", enter, matched && available && (!native || !self.oto.trim().is_empty()));
         if !apply && !render {
             return None;
         }
         app.dialogs.voicebank.clone_from(&self.oto);
+        if self.mode.english() {
+            app.dialogs.singer.clone_from(&self.library.selected);
+        }
         let mut params = self.params();
         if apply {
             if let Some(p) = params.as_object_mut() {
-                p.remove("oto");
+                for key in ["oto", "convert", "diffsinger", "soulx"] {
+                    p.remove(key);
+                }
             }
             Some(("vocal.lyrics".into(), params))
         } else {
@@ -332,13 +386,18 @@ impl VocalForm {
 
     pub(crate) fn params(&self) -> Value {
         let mut p = match (&self.midi, self.mode) {
-            (Some((id, _)), Input::English | Input::Expression) => {
+            (Some((id, _)), Input::English | Input::Expression | Input::Voices) => {
                 json!({"clip":id,"lyrics":self.lyrics,"overrides":self.overrides,"vibrato_cents":self.vibrato_cents,"expression":self.panel.data})
             }
             (Some((id, _)), Input::Aliases) => json!({"clip":id,"aliases":self.aliases.split(',').map(str::trim).collect::<Vec<_>>()}),
             _ => json!({"ust":self.ust,"at":self.at}),
         };
-        p["oto"] = json!(self.oto);
+        if !self.mode.english() || self.library.selected.native() {
+            p["oto"] = json!(self.oto);
+        }
+        if self.mode.english() {
+            self.library.selected.apply(&mut p);
+        }
         p["transition_ms"] = json!(self.transition_ms);
         p
     }

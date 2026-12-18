@@ -23,7 +23,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             always,
             edit
         ),
-        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?}. Inspect English syllables against MIDI notes without rendering. With oto, report samples, selected pitch/velocity layers, approximations and missing aliases.",always,preview),
+        cmd!(query "vocal.preview","Preview Pronunciation",[],None,"{clip, lyrics?, overrides?, oto?, expression?, diffsinger?, soulx?, convert?}. Inspect English syllables against MIDI notes without rendering. With oto, report samples, selected pitch/velocity layers, approximations and missing aliases.",always,preview),
     ]
 }
 
@@ -114,7 +114,7 @@ impl Lyrics {
         Ok(parts)
     }
 
-    fn matched(&self, count: usize) -> Result<Vec<Syllable>> {
+    pub(super) fn matched(&self, count: usize) -> Result<Vec<Syllable>> {
         self.expression.validate(count).map_err(|e| bad(EDIT, e))?;
         let parts = self.split()?;
         if parts.len() != count {
@@ -187,6 +187,14 @@ fn preview(e: &mut Engine, p: &Value) -> Result<Value> {
         .collect();
     let mut missing = 0;
     let mut approximated = 0;
+    if p.get("diffsinger").is_some() || p.get("soulx").is_some() || p.get("convert").is_some() {
+        #[cfg(not(any(unix, windows)))]
+        return Err(bad(PREVIEW, "Neural vocals require the desktop app"));
+        #[cfg(any(unix, windows))]
+        {
+            missing = super::voices::preview(p, &line, &parts, &mut rows).map_err(|err| super::voices::operation(PREVIEW, err))?;
+        }
+    }
     if let Some(oto) = p.get("oto") {
         let path = Path::new(oto.as_str().ok_or_else(|| bad(PREVIEW, "expected an oto.ini path"))?);
         let bank = io::read_interchange_file(path, super::MAX_BANK)?;

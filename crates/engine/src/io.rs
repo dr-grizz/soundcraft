@@ -48,6 +48,116 @@ pub use strip::{StripMode, StripNames, StripScan, bounded_to_track, name_strippe
 // enters it (import, open, sampler load), so playback and bounce read nothing from disk and
 // need no check of their own.
 
+/// Private singer library and local worker I/O. Installed models can read
+/// companion files, so confined automation must never invoke a worker.
+#[cfg(any(unix, windows))]
+pub(crate) mod voice_files {
+    use super::{EngineError, Path, Result};
+    use crate::cmd::bad;
+    use std::{
+        fs,
+        io::{Read, Seek},
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    const ID: &str = "vocal.render";
+    fn err(e: impl std::fmt::Display) -> EngineError {
+        EngineError::Io(e.to_string())
+    }
+    pub(crate) fn scratch() -> Result<tempfile::TempDir> {
+        local()?;
+        tempfile::tempdir().map_err(err)
+    }
+    pub(crate) fn local() -> Result<()> {
+        // A model can reference other assets in a directory. Do not let an
+        // automated request use an installed model to read outside its roots.
+        if crate::file_access::current().is_some() {
+            return Err(bad(ID, "Use the local desktop or CLI for installed voices and personal recordings"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn entries(path: &Path, marker: &str) -> Result<Vec<String>> {
+        local()?;
+        crate::file_access::check_read(path).map_err(EngineError::Io)?;
+        let mut names = Vec::new();
+        if path.try_exists().map_err(err)? {
+            for entry in fs::read_dir(path).map_err(err)? {
+                let item = entry.map_err(err)?;
+                if let Some(s) = item.file_name().to_str()
+                    && item.file_type().map_err(err)?.is_dir()
+                    && item.path().join(marker).is_file()
+                {
+                    names.push(s.to_string());
+                }
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
+    pub(crate) fn create(base: &Path, artist: &str, files: &[(&str, &[u8])]) -> Result<()> {
+        local()?;
+        let single = |s: &str| Path::new(s).file_name().is_some_and(|f| f == s);
+        if !single(artist) || files.iter().any(|(key, _)| !single(key)) {
+            return Err(bad(ID, "Invalid voice library path"));
+        }
+        super::make_dir(base)?;
+        let path = base.join(artist);
+        crate::file_access::check_write(&path).map_err(EngineError::Io)?;
+        // Reserve a unique directory, then publish the marker last. Refuse to
+        // replace recordings on name collisions, including case-only differences.
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder
+            .create(&path)
+            .map_err(|e| if e.kind() == std::io::ErrorKind::AlreadyExists { bad(ID, "Name already in use. Choose a new name.") } else { err(e) })?;
+        for (key, data) in files {
+            let mut tmp = tempfile::NamedTempFile::new_in(&path).map_err(err)?;
+            std::io::Write::write_all(&mut tmp, data).map_err(err)?;
+            tmp.persist_noclobber(path.join(key)).map_err(err)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn run(mut cmd: Command, input: Option<&[u8]>, limit: u64) -> Result<Vec<u8>> {
+        let dir = scratch()?;
+        let output = dir.path().join("result");
+        let mut log = tempfile::tempfile().map_err(err)?;
+        if let Some(bytes) = input {
+            let path = dir.path().join("score");
+            fs::write(&path, bytes).map_err(err)?;
+            cmd.stdin(fs::File::open(path).map_err(err)?);
+        } else {
+            cmd.stdin(Stdio::null());
+        }
+        let mut child = cmd.stdout(fs::File::create(&output).map_err(err)?).stderr(log.try_clone().map_err(err)?).spawn().map_err(err)?;
+        let start = Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().map_err(err)? {
+                if status.success() {
+                    return super::read_interchange_file(&output, limit);
+                }
+                log.seek(std::io::SeekFrom::End(0)).and_then(|len| log.seek(std::io::SeekFrom::Start(len.saturating_sub(800)))).map_err(err)?;
+                let mut bytes = Vec::new();
+                log.take(800).read_to_end(&mut bytes).map_err(err)?;
+                return Err(bad(ID, format!("Vocal render failed ({status}) {}", String::from_utf8_lossy(&bytes).trim())));
+            }
+            if start.elapsed() > Duration::from_secs(180) || fs::metadata(&output).is_ok_and(|m| m.len() > limit) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(bad(ID, "Local voice worker exceeded its time or audio limit"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 /// The bytes of the file at `path`, which must be inside the automation read root when there is
 /// one. Only a regular file qualifies: a device or a pipe named by a session or a command would
 /// never end or never answer. Errors name the file.

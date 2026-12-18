@@ -187,6 +187,9 @@ shift vowel formants, adjust breathiness and set vibrato on individual notes.
 With the optional [Studio English voicebank](packaging/voicebanks/studio-english/README.md),
 note pitch and velocity choose among sung recordings. Check the selected
 layers in the lyrics editor, then render to add a new audio track.
+On desktop, **Voices** can register an English DiffSinger bank or create
+a private singing profile for SoulX synthesis and conversion. These features
+use the [optional offline runtime](packaging/vocal-runtime/README.md).
 **File → Import → Render Vocal** also accepts exact sample aliases and UST scores.
 See [Rendering a vocal](docs/vocal-rendering.md) for examples and limits.
 

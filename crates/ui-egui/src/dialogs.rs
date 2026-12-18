@@ -129,6 +129,7 @@ pub struct Dialogs {
     link_audio: bool,
     // A local picker convenience, never written to the session.
     voicebank: String,
+    singer: vocal::Selection,
     /// A session the browser read while the open one had changes, waiting for `SaveChanges`.
     pending_session: Option<(String, Vec<u8>)>,
     /// The naming scheme Strip Silence gives the clips it leaves, kept from one use to the next.
@@ -227,7 +228,7 @@ impl Dialogs {
     }
 
     pub(crate) fn open_lyrics(&mut self, s: &Session, id: ClipId) {
-        self.open = Some(Dialog::Vocal(Box::new(VocalForm::for_clip(s, Some(id), &self.voicebank, true))));
+        self.open = Some(Dialog::Vocal(Box::new(VocalForm::for_clip(s, Some(id), &self.voicebank, true).with_selection(&self.singer))));
     }
 
     pub fn open_rename_track(&mut self, id: TrackId, name: &str) {
@@ -347,7 +348,7 @@ impl Dialogs {
                 }
             }
             "file.import_audio" => Dialog::PathPrompt { cmd: id.into(), title: "Import Audio".into(), path: home, key: "path".into() },
-            "vocal.render" => Dialog::Vocal(Box::new(VocalForm::new(e.session(), &self.voicebank))),
+            "vocal.render" => Dialog::Vocal(Box::new(VocalForm::new(e.session(), &self.voicebank).with_selection(&self.singer))),
             "file.import_midi" => Dialog::PathPrompt { cmd: id.into(), title: "Import MIDI".into(), path: home, key: "path".into() },
             "session.open" => Dialog::PathPrompt { cmd: id.into(), title: "Open Session".into(), path: home, key: "path".into() },
             "session.save" if e.path.is_some() => return false,

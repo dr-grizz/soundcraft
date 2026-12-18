@@ -552,3 +552,16 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+Local vocal rendering
+---------------------
+Desktop voice library files use tempfile (MIT OR Apache-2.0).
+The optional soundcraft-diffsinger worker uses ort, serde, serde_json and
+yaml_serde (MIT OR Apache-2.0) and Microsoft ONNX Runtime (MIT).
+For local builds with these components, keep their licenses and third-party
+notices under Resources/Licenses.
+
+The optional SoulX-Singer models from Soul-AILab and the audio.cpp runtime
+are distributed under Apache-2.0. Retain the model LICENSE and NOTICE files
+and their separate Amphion, Whisper and RMVPE notices with the models.
+User-installed singers and recordings have their own terms.

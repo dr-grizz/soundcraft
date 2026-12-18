@@ -1,0 +1,54 @@
+# Desktop singing runtime
+
+The desktop app and CLI resolve the score in Rust. A separate process renders a phrase, then SoundCraft validates its duration, sample rate and levels before adding the track. Playback uses the saved audio. The sample bank renderer works without these optional components. See [Rendering a vocal](../../docs/vocal-rendering.md) for setup in the editor.
+
+## Build and locate the workers
+
+From this directory, run the following commands.
+
+```sh
+cargo test --locked
+cargo clippy --locked --all-targets
+cargo build --locked --release
+```
+
+The independent workspace keeps the dynamically loaded ONNX Runtime dependency out of the main application and browser builds. The tested Apple Silicon package has this layout, relative to the app's `Contents` directory.
+
+```text
+MacOS/SoundCraft
+MacOS/soundcraft-cli
+MacOS/soundcraft-diffsinger
+MacOS/audiocpp_cli
+Frameworks/libonnxruntime.dylib
+Resources/Models/SoulX-Singer-GGUF/soulx-singer-q8_0.gguf
+Resources/Models/SoulX-Singer-SVC-GGUF/soulx-singer-svc-q8_0.gguf
+Resources/Licenses/
+```
+
+For development, set `SOUNDCRAFT_VOCAL_RUNTIME` to the absolute path of a directory with the layout above. The Rust worker locates its own library relative to its executable. Use a regular copy of the worker in `MacOS`. Set `SOUNDCRAFT_VOICE_LIBRARY` to an absolute directory to isolate test registrations and profiles. These environment variables are local setup choices. A MIDI score cannot specify an executable or library. No Python interpreter, server, API token or network connection is needed for rendering.
+
+## DiffSinger
+
+Copy `target/release/soundcraft-diffsinger` into `MacOS`. The worker uses [ort](https://github.com/pykeio/ort) 2.0.0-rc.10 with dynamic loading. The tested native library is `onnxruntime/capi/libonnxruntime.1.32.0.dylib` from the Apple Silicon [ONNX Runtime 1.32.0 wheel](https://pypi.org/project/onnxruntime/1.32.0/). Copy it to `Frameworks/libonnxruntime.dylib` and copy `LICENSE` and `ThirdPartyNotices.txt` to `Resources/Licenses/ONNXRuntime`. Include the licenses of the dependencies pinned in the worker lockfile.
+
+Use a trusted, unpacked English ONNX bank. Test configuration and phoneme coverage with the following command.
+
+```sh
+MacOS/soundcraft-diffsinger /absolute/path/to/dsconfig.yaml --inspect
+```
+
+This checks inventory and required paths. A render tests the actual tensor signatures. The Rust worker reads score JSON from standard input and emits a little-endian u32 sample rate followed by mono little-endian f32 values. It supports the acoustic model, optional variance models and a local vocoder, with each asset resolved inside the bank directory. Model files run with the user's permissions. Only install banks from sources you trust.
+
+[CHiAKi 1.8.1](https://huggingface.co/chiakic/chiaki-diffsinger/tree/507f6be1e8275c59522da86e8727a561b207a5e9) was used for local testing. Register the original bank separately. Respect the [creator's terms and credit instructions](https://chiaki.ch/en/character/chiaki). No singer or test recording is included here.
+
+## SoulX-Singer
+
+The tested build uses the command-line program from the [audio.cpp v0.9.8-mr3-acemusic macOS arm64 Metal archive](https://github.com/0xShug0/audio.cpp/releases/download/v0.9.8-mr3-acemusic/audio-v0.9.8-mr3-acemusic-bin-macos-arm64-metal.tar.gz). Copy `audiocpp_cli` into `MacOS` and keep the license under `Resources/Licenses`. Use the two Q8_0 packages from [audio-cpp/SoulX-Singer-GGUF](https://huggingface.co/audio-cpp/SoulX-Singer-GGUF/tree/ded36295f789661e590e4bf6ad49a25470cf830d). Keep each model's directory name, license files, notices and model card. Direct singing uses the first model. Guide conversion uses the SVC model. The original research project is [SoulX-Singer](https://github.com/Soul-AILab/SoulX-Singer).
+
+| Download | SHA-256 |
+|---|---|
+| audio.cpp archive | `b0c976526a46b52b37547b6f21ea81f7af2b467ab7f3a560b7dbc792521c61e7` |
+| soulx-singer-q8_0.gguf | `c146c09427f88202db37a71869cdd498e6c0e92fa2cd08065bd5c2f735eb82fd` |
+| soulx-singer-svc-q8_0.gguf | `1ed47055d338ddaadd7951fd8e19057fb9c367725c91e21b1b3761515db39bbb` |
+
+Before signing an app bundle, sign the helper executables and dynamic library. Verify the bundle, then run its CLI without runtime overrides. Check `vocal.library`, render a phrase with each installed engine and reopen the saved session to confirm playback.

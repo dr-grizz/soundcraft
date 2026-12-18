@@ -1,13 +1,13 @@
 # Rendering a vocal
 
-SoundCraft sings one melody at a time, offline. Select a MIDI clip and choose **Window → MIDI Editor → Lyrics…**. You can write and save lyrics before choosing a voice. For sound you need a folder of recorded syllables and a timing file named `oto.ini`. Use recordings you have permission to use.
+SoundCraft sings one melody at a time, offline. Select a MIDI clip and choose **Window → MIDI Editor → Lyrics…**. You can write and save lyrics before choosing a voice. For sound, choose a sample bank with an `oto.ini` file or a [local singer](#local-singers-and-personal-profiles). Use recordings you have permission to use.
 
 ## Write and edit a line
 
 1. Record or draw a melody. Put harmonies on separate clips. Leave empty space for rests.
 2. Type the words in **English lyrics**. The table shows the MIDI pitch, which syllable of a word goes on each note, and the sounds to sing. For three notes, try `Hello world`. For four, try `Hello world +`. The extra note holds the vowel of "world" and delays the closing sounds.
 3. Use **Apply lyrics** to keep the line and settings in the session. The strip above the piano roll shows each word aligned with its notes. To remove a line, empty the field and choose **Clear lyrics**.
-4. Choose **Browse bank…** and select `oto.ini`. **Check voicebank** lists the samples assigned to each note, including missing sounds and approximations (≈). No WAVs are decoded for this check.
+4. For neural singing, use **Voices**. For sample banks, choose **Browse bank…** and select `oto.ini`. **Check voicebank** lists the samples assigned to each note, including missing sounds and approximations (≈). No WAVs are decoded for this check.
 5. **Render** saves the line and adds a mono audio track. Mute the instrument or previous take to hear the new one alone. Undo removes the take and restores the previous lyrics together.
 
 Lyrics follow the visible notes of a clip in time order. Changing pitch, duration or tempo preserves the words. After inserting or deleting notes, reopen **Lyrics…** and match the counts before rendering. A changed note count is flagged in the piano roll. A new clip gets its own line.
@@ -69,6 +69,46 @@ In **Lyrics…**, match the English syllables to the MIDI notes. Click a note nu
 
 **Apply expression** stores the edits with the lyrics without needing a voicebank. Save the session to keep the changes. **Render** commits the same edits and creates a new take. Mute the previous take before comparing. The edits follow note numbers in time order, so check their placement after adding, removing or reordering notes. Clearing the lyrics also removes the expression settings.
 
+## Local singers and personal profiles
+
+On desktop, **File → Import → Render Vocal → Voices** opens the library even without a selected clip. To sing, select a single MIDI melody and open **Window → MIDI Editor → Lyrics… → Voices**. Choose a singer, leave **Voice conversion** set to **Off** to hear that singer directly, and choose **Render**. Each take gets its own track. Singing with neural voices requires the [optional local runtime](../packaging/vocal-runtime/README.md).
+
+| Choice | What you need | What it does |
+|---|---|---|
+| Sample bank | An `oto.ini` bank such as Studio English | Uses recorded syllables and the native expression controls. |
+| DiffSinger | A compatible English ONNX bank | Sings the lyrics and pitch curve. Formant shift and breathiness depend on support in the acoustic model. |
+| SoulX | A profile with matching MIDI and lyrics | Sings the score using the profile recording, pitch curve, vibrato, glides and note gain. Direct synthesis has no separate formant or breathiness input. |
+| Voice conversion | Any saved profile | Uses the rendered vocal as a guide for SoulX. Timing, articulation and pitch can change slightly. |
+
+### Add a singer
+
+Extract a trusted DiffSinger bank to a permanent local folder. In **Add singer**, enter a unique library name, browse to the top-level `dsconfig.yaml` and choose **Register singer**. SoundCraft checks the configuration and records its location. Moving the folder breaks the registration. Try a short render to verify model compatibility. **Check voicebank** only checks the phoneme inventory for DiffSinger.
+
+This version supports English ARPAbet banks with a local ONNX acoustic model and matching bundled vocoder. It uses the first speaker embedding when present and can use a compatible `dsvariance` folder. SoundCraft supplies durations and pitch. Clear sample overrides and use bracketed pronunciation for neural singers. For one tested bank, see [CHiAKi 1.8.1 and the creator’s terms](https://chiaki.ch/en/character/chiaki). Keep the voicebank and its terms together. Credit CHiAKi as the vocal or guide vocal as appropriate.
+
+### Make a private profile
+
+1. Prepare **3–20 seconds** of dry solo singing you own or have permission to use. Avoid accompaniment, noise, reverb and clipped peaks. Choose **Create profile**, enter a new name and browse to the recording.
+2. For conversion, leave the matching clip checkbox clear. For direct singing, first save a MIDI clip with the same notes, timing and lyrics as the recording. Select it, then check **Recording matches this clip’s saved lyrics and timing**. The recording must begin at the clip origin. SoundCraft checks duration within half a second, so verify the actual alignment by ear.
+3. Choose **Save profile**. Pick it under **Voice conversion** to change a guide singer, or select its **SoulX** entry to sing a new line if the profile has a score.
+
+SoundCraft saves a level-adjusted 24 kHz mono copy and optional timing and pronunciation data. The recording guides inference each time. No model is trained or uploaded. Treat the library as private. On macOS it lives in `~/Library/Application Support/SoundCraft Vocals/Voices`. To remove a profile or registration, move its subfolder under `Personal` or `Banks` out of the library, then choose **Refresh**. The source recording and previously rendered takes stay where they were. Library changes are separate from session Undo.
+
+### Phrase limits and commands
+
+Use monophonic English lines up to 30 seconds from clip start to last note, pitches 24–108, and notes of at least 40 ms. Dense consonant groups can require longer notes. Split longer melodies across clips. Conversion accepts up to 30 seconds of audio including any preroll. These commands are for the local CLI or desktop. Confined automation cannot use installed singers, reference recordings or workers.
+
+```sh
+soundcraft-cli run --in Song.scraft --cmd 'vocal.library={}'
+soundcraft-cli run --in Song.scraft --cmd 'vocal.install={"name":"Singer","path":"/voices/Singer/dsconfig.yaml"}'
+soundcraft-cli run --in Reference.scraft --cmd 'vocal.profile={"name":"Morning","path":"/recordings/Morning.wav","clip":2}'
+soundcraft-cli run --in Song.scraft --cmd 'vocal.render={"clip":2,"diffsinger":"Singer"}' --save Direct.scraft
+soundcraft-cli run --in Song.scraft --cmd 'vocal.render={"clip":2,"soulx":"Morning"}' --save Profile.scraft
+soundcraft-cli run --in Song.scraft --cmd 'vocal.render={"clip":2,"diffsinger":"Singer","convert":"Morning"}' --save Converted.scraft
+```
+
+The examples assume MIDI clip 2 already has saved lyrics in each session. Omit `clip` on `vocal.profile` for a conversion-only reference. On `vocal.render`, select one of `oto`, `diffsinger` or `soulx`. The CLI can also apply `convert` to a sample-based UST or alias take.
+
 ## Other inputs
 
 **File → Import → Render Vocal** opens the same window. With one MIDI clip selected, **Sample aliases** accepts one repeating alias or one comma-separated alias per note. For example, `la, li, lu` sings three notes. Spaces within an alias are preserved. Exact aliases bypass the English dictionary and leave saved lyrics intact.
@@ -105,7 +145,7 @@ soundcraft-cli run --in Take.scraft \
 
 The optional `expression` object replaces the previous expression settings. Omit it to retain them, or supply `{}` to reset them. Note keys start at 1. Each note can also specify its own `tone` object. Use `vocal.preview` to read the settings before changing one note. The renderer accepts the same object on `vocal.render`.
 
-## Current limits
+## Sample bank limits
 
 - One timing file per render. For untagged aliases, the first duplicate wins. Tagged recordings take priority. Use relative WAV paths inside the bank folder.
 - Use steady, pitched samples with a clear vowel after the fixed consonant. Expression controls apply to English MIDI lines. Sample alias and UST inputs keep their own rendering behavior. Use layer directives for multiple pitches. Prefix maps are unsupported.

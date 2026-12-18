@@ -599,3 +599,44 @@ fn non_unicode_session_outputs_are_rejected() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn a_personal_voice_rejects_silence_and_keeps_an_independent_conversion_reference() {
+    let dir = sandbox("personal-voice");
+    let library = dir.join("voices");
+    let source = dir.join("solo.wav");
+    let run = |command: &str| {
+        Command::new(crate::common::soundcraft_cli_binary())
+            .current_dir(&dir)
+            .env("SOUNDCRAFT_NO_PREFS", "1")
+            .env_remove("SOUNDCRAFT_CONTROL_PORT")
+            .env("SOUNDCRAFT_VOICE_LIBRARY", &library)
+            .args(["run", "--cmd", command])
+            .output()
+            .unwrap()
+    };
+    let create = r#"vocal.profile={"name":"Solo","path":"solo.wav"}"#;
+    let mut buf = AudioBuffer::new(48_000, 1, 4 * 48_000);
+    let save = |buf: &AudioBuffer| std::fs::write(&source, craft_audio::encode(buf, &EncodeOptions::default()).unwrap()).unwrap();
+    save(&buf);
+    let silent = run(create);
+    assert!(!silent.status.success());
+    assert!(String::from_utf8_lossy(&silent.stderr).contains("No audible singing"));
+    assert!(!library.join("Personal/Solo").exists());
+    for (i, x) in buf.channels[0].iter_mut().enumerate() {
+        *x = (std::f32::consts::TAU * 220.0 * i as f32 / 48000.).sin() * 0.25;
+    }
+    save(&buf);
+    let created = run(create);
+    assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
+    assert!(!run(create).status.success());
+    std::fs::remove_file(source).unwrap();
+    let list = run("vocal.library={}");
+    let result = String::from_utf8(list.stdout).unwrap();
+    let data: serde_json::Value = serde_json::from_str(result.trim().strip_prefix("vocal.library: ").unwrap()).unwrap();
+    assert_eq!(data["profiles"], serde_json::json!(["Solo"]));
+    assert_eq!(data["aligned"], serde_json::json!([]));
+    assert!(library.join("Personal/Solo/reference.wav").is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+}
