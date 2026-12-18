@@ -37,9 +37,15 @@ Use a trusted, unpacked English ONNX bank. Test configuration and phoneme covera
 MacOS/soundcraft-diffsinger /absolute/path/to/dsconfig.yaml --inspect
 ```
 
-This checks inventory and required paths. A render tests the actual tensor signatures. The Rust worker reads score JSON from standard input and emits a little-endian u32 sample rate followed by mono little-endian f32 values. It supports the acoustic model, optional variance models and a local vocoder, with each asset resolved inside the bank directory. Model files run with the user's permissions. Only install banks from sources you trust.
+This checks inventory and required paths. A render tests the actual tensor signatures. The Rust worker reads score JSON from standard input and emits a little-endian u32 sample rate followed by mono little-endian f32 values. It supports the acoustic model, optional duration, pitch and variance models and a local vocoder. Each asset resolves inside the bank directory. Model files run with the user's permissions. Only install banks from sources you trust.
 
 [CHiAKi 1.8.1](https://huggingface.co/chiakic/chiaki-diffsinger/tree/507f6be1e8275c59522da86e8727a561b207a5e9) was used for local testing. Register the original bank separately. Respect the [creator's terms and credit instructions](https://chiaki.ch/en/character/chiaki). No singer or test recording is included here.
+
+### Phrase timing
+
+A compatible `dsdur` model receives groups from one vowel to the next, with the next onset at the end of the previous group. This puts consonants ahead of the beat. Each group keeps a fixed frame count. Predicted durations are normalized, bounded and rounded cumulatively to give each phone time. If duration prediction is absent, the worker uses English timing rules. `--inspect` checks phonemes across the active model inventories before the host selects additional English symbols.
+
+The optional `dspitch` path supports note-duration models without a separate rest tensor. The worker blends a bounded deviation from the underlying MIDI pitch only around glides. Drawn pitch and vibrato remain in the input contour. The voicebank's `dsvariance` path follows that contour. The tested CHiAKi configuration uses 10 pitch, 40 variance and 20 acoustic inference steps.
 
 ## SoulX-Singer
 

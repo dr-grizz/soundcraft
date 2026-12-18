@@ -19,6 +19,8 @@ pub struct Syllable {
     pub count: usize,
     pub onset: Vec<String>,
     pub vowel: String,
+    /// CMUdict stress for automatic readings. Bracketed phones are literal.
+    pub stress: Option<u8>,
     pub coda: Vec<String>,
     pub held: bool,
 }
@@ -62,8 +64,9 @@ fn onset_len(cluster: &[&str]) -> usize {
     usize::from(!cluster.is_empty() && cluster.last() != Some(&"NG"))
 }
 
-fn split_word(word: &str, reading: &str, out: &mut Vec<Syllable>) -> Result<(), String> {
-    let phones: Vec<_> = reading.split_whitespace().map(|p| p.trim_end_matches(['0', '1', '2'])).collect();
+fn split_word(word: &str, reading: &str, automatic: bool, out: &mut Vec<Syllable>) -> Result<(), String> {
+    let raw: Vec<_> = reading.split_whitespace().collect();
+    let phones: Vec<_> = raw.iter().map(|p| p.trim_end_matches(['0', '1', '2'])).collect();
     let mut nuclei = Vec::new();
     for (i, &p) in phones.iter().enumerate() {
         if vowel(p) {
@@ -85,6 +88,7 @@ fn split_word(word: &str, reading: &str, out: &mut Vec<Syllable>) -> Result<(), 
             count: nuclei.len(),
             onset: owned(&phones[start..peak]),
             vowel: phones[peak].into(),
+            stress: if automatic { raw[peak][phones[peak].len()..].parse().ok() } else { None },
             coda: owned(&phones[peak + 1..end]),
             held: false,
         });
@@ -111,6 +115,7 @@ pub fn pronounce(lyrics: &str) -> Result<Vec<Syllable>, String> {
                 count: 1,
                 onset: Vec::new(),
                 vowel: prev.vowel.clone(),
+                stress: prev.stress,
                 coda: std::mem::take(&mut prev.coda),
                 held: true,
             };
@@ -121,7 +126,7 @@ pub fn pronounce(lyrics: &str) -> Result<Vec<Syllable>, String> {
             if custom.len() > 240 {
                 return Err("Shorten the bracketed pronunciation".into());
             }
-            split_word(custom, &custom.to_ascii_uppercase(), &mut out)?;
+            split_word(custom, &custom.to_ascii_uppercase(), false, &mut out)?;
             rest = after;
         } else {
             let word_end = rest.find(|c: char| !(c.is_alphanumeric() || c == '\'')).unwrap_or(rest.len());
@@ -142,7 +147,7 @@ pub fn pronounce(lyrics: &str) -> Result<Vec<Syllable>, String> {
             let phones = lookup(&lower)
                 .or_else(|| lookup(lower.trim_matches('\'')))
                 .ok_or_else(|| format!("Unknown word '{word}'. Replace it with sounds in brackets, such as [HH AH L OW]."))?;
-            split_word(word, phones, &mut out)?;
+            split_word(word, phones, true, &mut out)?;
         }
         if out.len() > MAX_NOTES {
             return Err(format!("Use at most {MAX_NOTES} syllables"));

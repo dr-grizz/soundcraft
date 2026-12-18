@@ -35,7 +35,26 @@ pub(super) struct Score {
     transition_ms: u32,
     notes: Vec<Event>,
 }
-pub(super) fn score(line: &Lyrics, notes: &mut [Note], rate: u32) -> Result<Score> {
+/// Use the singer's extra English phones only for dictionary readings.
+/// Keep the generic ARPAbet text intact in the score and in sample banks.
+pub(super) fn diction(part: &super::Syllable, inventory: &[String]) -> (String, usize) {
+    if part.stress.is_none() || inventory.is_empty() {
+        return (part.phones(), part.onset.len());
+    }
+    let has = |p: &str| inventory.iter().any(|sound| sound == p);
+    let mut sounds: Vec<_> = part.onset.iter().map(String::as_str).collect();
+    match sounds.as_slice() {
+        ["T", "R"] if has("TR") => sounds = vec!["TR"],
+        ["D", "R"] if has("DR") => sounds = vec!["DR"],
+        _ => {}
+    }
+    let nucleus = sounds.len();
+    sounds.push(if part.vowel == "AH" && part.stress == Some(0) && has("AX") { "AX" } else { &part.vowel });
+    sounds.extend(part.coda.iter().map(String::as_str));
+    (sounds.join(" "), nucleus)
+}
+
+pub(super) fn score(line: &Lyrics, notes: &mut [Note], rate: u32, inventory: &[String]) -> Result<Score> {
     check_line(line)?;
     let parts = line.matched(notes.len())?;
     if notes.last().is_none_or(|n| n.end > rate as usize * 30) {
@@ -51,12 +70,13 @@ pub(super) fn score(line: &Lyrics, notes: &mut [Note], rate: u32) -> Result<Scor
         let tone = line.expression.notes.get(&(i + 1)).and_then(|n| n.tone).unwrap_or(line.expression.tone);
         let count = ((note.end - note.start) * 200).div_ceil(rate as usize);
         let hz = (0..=count).map(|j| note.sung_hz(j as f64 / count as f64, rate)).collect();
+        let (phones, nucleus) = diction(part, inventory);
         events.push(Event {
             start: note.start,
             end: note.end,
             pitch: note.pitch,
-            phones: part.phones(),
-            nucleus: part.onset.len(),
+            phones,
+            nucleus,
             held: part.held,
             gain: note.gain,
             breath: tone.breathiness,
@@ -283,7 +303,8 @@ fn finish(samples: Vec<f32>, rate: u32, len: usize) -> Result<Vec<f32>> {
 }
 pub(super) fn sing(request: &VocalRequest, notes: &mut [Note]) -> Result<Take> {
     let line = &request.line.as_ref().ok_or_else(|| bad(ID, "Expected English lyrics"))?.current;
-    let score = score(line, notes, request.rate)?;
+    let inventory = request.voice.diffsinger.as_deref().map(|name| inspect(&voices::bank(name)?)).transpose()?.unwrap_or_default();
+    let score = score(line, notes, request.rate, &inventory)?;
     let audio = if let Some(bank) = &request.voice.diffsinger {
         diffsinger(bank, &score)?
     } else {
@@ -317,6 +338,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn optional_english_phones_respect_stress_holds_and_literal_readings() {
+        let parts = super::super::pronounce("the + sun drift true [D R IH F T] [AH0]").unwrap();
+        let inventory = ["AX".into(), "DR".into(), "TR".into()];
+        let mapped: Vec<_> = parts.iter().map(|p| diction(p, &inventory)).collect();
+        assert_eq!(
+            mapped,
+            [
+                ("DH AX".into(), 1),
+                ("AX".into(), 0),
+                ("S AH N".into(), 1),
+                ("DR IH F T".into(), 1),
+                ("TR UW".into(), 1),
+                ("D R IH F T".into(), 2),
+                ("AH".into(), 0)
+            ]
+        );
+        for part in parts {
+            assert_eq!(diction(&part, &["SP".into()]), (part.phones(), part.onset.len()));
+        }
+    }
+
+    #[test]
     fn score_keeps_rests_holds_velocity_and_the_drawn_bend() {
         let line = Lyrics::read(
             &json!({"lyrics":"[L AA] +","vibrato_cents":0,"expression":{"notes":{"1":{"pitch_cents":[-100,-75,-50,-25,0,0,0,0,0]}}}}),
@@ -325,7 +368,7 @@ mod tests {
         .unwrap();
         let mut notes = [Note::new("".into(), 69, 4800, 28800), Note::new("".into(), 72, 28800, 52800)];
         notes[0].gain = 0.6;
-        let score = score(&line, &mut notes, 48000).unwrap();
+        let score = score(&line, &mut notes, 48000, &[]).unwrap();
         assert!(score.notes[0].gain < score.notes[1].gain);
         let meta = score.soulx();
         assert_eq!(meta[0]["note_type"], "1 2 3");

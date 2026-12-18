@@ -195,7 +195,7 @@ fn profile(e: &mut Engine, p: &Value) -> Result<Value> {
         if (seconds - duration).abs() > 0.5 {
             return Err(bad(PROFILE, "Reference length differs from the MIDI line by over half a second"));
         }
-        let score = neural::score(&line, &mut notes, rate)?;
+        let score = neural::score(&line, &mut notes, rate, &[])?;
         metadata = serde_json::to_vec(&score.soulx()).map_err(err)?;
         files.push(("score.json", metadata.as_slice()));
     }
@@ -221,7 +221,7 @@ pub(super) fn preview(p: &Value, line: &Lyrics, parts: &[Syllable], rows: &mut [
     };
     let mut missing = 0;
     for (part, row) in parts.iter().zip(rows) {
-        let symbols = part.phones();
+        let (symbols, _) = neural::diction(part, phones.as_deref().unwrap_or_default());
         if let Some(absent) = symbols.split_whitespace().find(|p| phones.as_ref().is_some_and(|set| !set.iter().any(|s| s == p))) {
             row["error"] = json!(format!("Missing {absent}"));
             missing += 1;

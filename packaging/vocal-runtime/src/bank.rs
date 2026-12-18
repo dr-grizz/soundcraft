@@ -13,6 +13,12 @@ pub struct Config {
     pub acoustic: Option<String>,
     pub linguistic: Option<String>,
     pub variance: Option<String>,
+    pub dur: Option<String>,
+    pub pitch: Option<String>,
+    #[serde(default)]
+    use_note_rest: bool,
+    #[serde(default)]
+    predict_dur: bool,
     pub vocoder: Option<String>,
     pub phonemes: String,
     pub languages: Option<String>,
@@ -94,13 +100,22 @@ impl Bank {
         child(&self.root, &self.dir, name.ok_or("Missing ONNX model")?, 1 << 30)
     }
     pub fn variance(&self) -> Result<Option<Self>> {
-        let dir = self.root.join("dsvariance");
+        self.companion("dsvariance")
+    }
+    pub fn duration(&self) -> Result<Option<Self>> {
+        Ok(self.companion("dsdur")?.filter(|b| b.config.predict_dur && b.config.dur.is_some() && b.config.linguistic.is_some()))
+    }
+    pub fn pitch(&self) -> Result<Option<Self>> {
+        Ok(self.companion("dspitch")?.filter(|b| !b.config.use_note_rest && b.config.pitch.is_some() && b.config.linguistic.is_some()))
+    }
+    fn companion(&self, folder: &str) -> Result<Option<Self>> {
+        let dir = self.root.join(folder);
         if !dir.join("dsconfig.yaml").is_file() {
             return Ok(None);
         }
         let bank = Self::load(&self.root, &dir)?;
         if bank.config.hop_size != self.config.hop_size || bank.config.sample_rate != self.config.sample_rate {
-            return Err("Variance model must use the same frame rate as the singer".into());
+            return Err(format!("{folder} must use the same frame rate as the singer").into());
         }
         Ok(Some(bank))
     }

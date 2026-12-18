@@ -84,7 +84,15 @@ On desktop, **File → Import → Render Vocal → Voices** opens the library ev
 
 Extract a trusted DiffSinger bank to a permanent local folder. In **Add singer**, enter a unique library name, browse to the top-level `dsconfig.yaml` and choose **Register singer**. SoundCraft checks the configuration and records its location. Moving the folder breaks the registration. Try a short render to verify model compatibility. **Check voicebank** only checks the phoneme inventory for DiffSinger.
 
-This version supports English ARPAbet banks with a local ONNX acoustic model and matching bundled vocoder. It uses the first speaker embedding when present and can use a compatible `dsvariance` folder. SoundCraft supplies durations and pitch. Clear sample overrides and use bracketed pronunciation for neural singers. For one tested bank, see [CHiAKi 1.8.1 and the creator’s terms](https://chiaki.ch/en/character/chiaki). Keep the voicebank and its terms together. Credit CHiAKi as the vocal or guide vocal as appropriate.
+This version supports English ARPAbet banks with a local ONNX acoustic model and matching bundled vocoder. It uses the first speaker embedding when present, plus compatible duration, pitch and expression models supplied by the bank. Clear sample overrides and use bracketed pronunciation for neural singers. For one tested bank, see [CHiAKi 1.8.1 and the creator’s terms](https://chiaki.ch/en/character/chiaki). Keep the voicebank and its terms together. Credit CHiAKi as the vocal or guide vocal as appropriate.
+
+### Shape English pronunciation and phrasing
+
+Choose **DiffSinger · CHiAKi** under **Voices**, set **Voice conversion** to **Off**, and use **Check voicebank**. Automatic words can use a bank’s combined `DR` and `TR` sounds and its unstressed `AX` (schwa). The check shows the actual sounds selected for that singer. Bracketed pronunciations stay literal. For example, try `drift` and `[D R IH F T]` to compare combined and separate attacks.
+
+Consonants can begin just before the beat so the vowel arrives on time. If a clip starts directly on the first note, the attack stays inside that note. A plus sign extends one vowel across connected notes. Use a longer note to give a dense cluster room.
+
+In **Vocal Expression**, adjust **Pitch glide** for the joins between notes. Short separations up to the glide time (at most 65 ms) can connect. A written break between a final T or D and an initial Y stays separate. Longer gaps leave room for a breath and the next consonant. Where the bank supplies pitch prediction, the singer can bend the transition by up to 55 cents on top of the drawn curve. Set glide to zero to turn off that motion and keep short breaks. Re-render after changes. Existing audio stays unchanged.
 
 ### Make a private profile
 
